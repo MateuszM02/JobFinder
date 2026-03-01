@@ -25,6 +25,6 @@ OPENAI_API_KEY_FILE = BASE_CONFIG_DIR / "OpenAI_API_key.txt"
 # 4. ------------------- web_scrapper.py ---------------------------------
 
 EMBEDDING_MAX_COUNT = 1_500
-SUMMARIZE_MAX_COUNT = 50
-OFFSET = 4_500
+SUMMARIZE_MAX_COUNT = 10
+OFFSET = 0
 TIMEOUT = 10
