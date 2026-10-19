@@ -27,4 +27,10 @@ OPENAI_API_KEY_FILE = BASE_CONFIG_DIR / "OpenAI_API_key.txt"
 EMBEDDING_MAX_COUNT = 1_500
 SUMMARIZE_MAX_COUNT = 10
 OFFSET = 0
-TIMEOUT = 10
+
+# Scraping is done by IntelligentWebScraper (dependencies/IntelligentWebScrapper, installed by install.ps1 / install.sh)
+SCRAPER_COMMAND = "intelligent-web-scraper"
+SCRAPER_MAX_PAGES = 30 # page limit of one job board listing (--max-pages), ~50 offers per page
+SCRAPER_TIMEOUT = 20 * 60 # seconds for scraping one job board listing
+DESCRIPTION_TIMEOUT = 3 * 60 # seconds for scraping one offer page
+DESCRIPTION_WORKERS = 4 # offer pages scraped at the same time

@@ -1,0 +1,6 @@
+__pycache__/
+.venv/
+
+# Filled by install.ps1 / install.sh (git clone of each dependency); only the README is tracked.
+dependencies/*
+!dependencies/README.md

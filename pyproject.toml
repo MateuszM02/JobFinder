@@ -1,0 +1,14 @@
+[project]
+name = "job-finder"
+version = "0.1.0"
+description = "Finds the job offers that fit your profile: scrapes job boards, filters by embeddings, ranks with an LLM."
+requires-python = ">=3.10"
+dependencies = [
+  "numpy>=1.26",
+  "openai>=1.40",
+]
+# Scraping is done by IntelligentWebScraper, a separate command that install.ps1 / install.sh
+# installs from dependencies/IntelligentWebScrapper. It is not a Python dependency of this project.
+
+[tool.uv]
+package = false          # JobFinder runs from src/ (uv run src/main.py); nothing to build

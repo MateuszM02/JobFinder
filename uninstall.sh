@@ -1,0 +1,72 @@
+#!/usr/bin/env sh
+# JobFinder uninstaller for macOS and Linux. Reverses install.sh.
+#
+#   sh JobFinder/uninstall.sh
+#
+# Always removes JobFinder's Python environment (.venv). Asks first (Enter = yes) before deleting
+# your saved reports, and before removing IntelligentWebScraper: then its own uninstaller runs (it asks
+# about your scrape history, the Claude CLI, Git and uv) and dependencies/IntelligentWebScrapper is deleted.
+# Your OpenAI API key file is kept.
+#
+# Environment variables:
+#   JOB_FINDER_AUTO_UNINSTALL=1   answer yes to every question, IntelligentWebScraper's included (remove everything)
+set -u
+
+here="$(cd "$(dirname "$0")" && pwd)"
+scraper_dir="$here/dependencies/IntelligentWebScrapper"
+config_dir="$HOME/.config"
+
+# Ask a yes/no question (default yes). Never blocks when there is nobody to answer: then it is no.
+confirm() {
+  if [ "${JOB_FINDER_AUTO_UNINSTALL:-0}" = "1" ]; then echo "$1 yes (automatic)"; return 0; fi
+  if [ -t 0 ]; then source_tty=""
+  elif (: </dev/tty) 2>/dev/null; then source_tty="/dev/tty"
+  else return 1; fi
+  printf '%s [Y/n] ' "$1"
+  answer=""
+  if [ -z "$source_tty" ]; then read -r answer || return 1; else read -r answer <"$source_tty" || return 1; fi
+  case "$answer" in n|N|no|NO|No) return 1 ;; *) return 0 ;; esac
+}
+
+delete() {
+  for path in "$@"; do
+    if [ -n "$path" ] && { [ -e "$path" ] || [ -L "$path" ]; }; then
+      if rm -rf "$path"; then echo "Deleted $path"; else echo "Could not delete $path" >&2; fi
+    fi
+  done
+}
+
+remove_environment() {
+  delete "$here/.venv"
+  find "$here/src" -type d -name __pycache__ 2>/dev/null | while IFS= read -r cache; do delete "$cache"; done
+}
+
+remove_reports() {
+  reports="$config_dir/jobs"
+  [ -e "$reports" ] || return 0
+  if confirm "Delete your saved JobFinder reports ($reports)?"; then delete "$reports"; else echo "Kept: $reports"; fi
+}
+
+remove_scraper() {
+  if [ ! -f "$scraper_dir/uninstall.sh" ]; then
+    echo "IntelligentWebScraper: not installed by install.sh (no $scraper_dir), so it is left as it is."
+    return 0
+  fi
+  if ! confirm "Remove IntelligentWebScraper too? Other programs, or you, may use it on its own."; then
+    echo "Kept IntelligentWebScraper ($scraper_dir)."; return 0
+  fi
+  if [ "${JOB_FINDER_AUTO_UNINSTALL:-0}" = "1" ]; then
+    INTELLIGENT_WEB_SCRAPER_AUTO_UNINSTALL=1 sh "$scraper_dir/uninstall.sh"
+  else
+    sh "$scraper_dir/uninstall.sh"
+  fi || echo "IntelligentWebScraper's uninstaller reported a problem (see above)." >&2
+  delete "$scraper_dir"
+}
+
+echo "Uninstalling JobFinder..."
+remove_environment
+remove_reports
+remove_scraper
+echo
+echo "Your OpenAI API key ($config_dir/OpenAI_API_key.txt) was kept; other programs may use it."
+echo "Done. You can delete this folder ($here) now."
