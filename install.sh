@@ -7,7 +7,8 @@
 # JobFinder scrapes job boards with IntelligentWebScraper, a mandatory dependency: this script clones
 # it into dependencies/IntelligentWebScrapper (or pulls it there when already cloned) and runs its own
 # installer, which installs uv, Python 3.12, the intelligent-web-scraper command and Chromium, and
-# offers the Claude CLI. Then it creates JobFinder's own Python environment (.venv) with uv.
+# offers the Claude CLI (JobFinder needs it too: every LLM call goes through it). Then it creates
+# JobFinder's own Python environment (.venv) with uv.
 # Safe to re-run to update (git pull first). uninstall.sh removes it all again.
 #
 # Environment variables:
@@ -65,10 +66,9 @@ echo
 echo "Creating JobFinder's Python environment (.venv)..."
 uv sync --project "$here" --python 3.12 || { echo "uv sync failed" >&2; exit 1; }
 
-key_file="$HOME/.config/OpenAI_API_key.txt"
-if [ ! -f "$key_file" ]; then
+if ! have claude; then
   echo
-  echo "JobFinder reads your OpenAI API key from $key_file, which does not exist yet. Put the key in it (one line) before the first run."
+  echo "WARNING: JobFinder needs the Claude CLI to preselect and analyse offers. Install it with: curl -fsSL https://claude.ai/install.sh | bash , then run: claude auth login" >&2
 fi
 
 echo

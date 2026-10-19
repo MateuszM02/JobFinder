@@ -2,13 +2,18 @@ from pathlib import Path
 
 # 1. ------------------- analyzer.py -------------------------------------
 
-ANALYSIS_MODEL = "gpt-5-mini"
+ANALYSIS_MODEL = "sonnet" # Claude CLI model alias (sonnet = newest Sonnet)
 ANALYSIS_THRESHOLD = 5 # don't run analysis if there are less offers than that
 
-# 2. ------------------- embeddings.py -----------------------------------
+# 2. ------------------- preselection.py ---------------------------------
 
-EMBED_MODEL = "text-embedding-3-small" # large would be overkill in this scenario
-EMBEDDING_THRESHOLD = 0.7 # 0.58 - ostrożnie, 0.65 - średnio, >0.7 - agresywnie
+PRESELECTION_MODEL = "haiku" # cheap and fast: it reads every scraped offer
+PRESELECTION_BATCH = 200 # offers per Claude call; each batch gives its best SUMMARIZE_MAX_COUNT
+PRESELECTION_WORKERS = 4 # batches sent at the same time
+
+# Every LLM call goes through the Claude CLI (your Claude subscription; install.ps1 / install.sh offers it)
+CLAUDE_COMMAND = "claude"
+CLAUDE_TIMEOUT = 10 * 60 # seconds for one Claude CLI call
 
 # 3. ------------------- file_management.py ------------------------------
 
@@ -20,11 +25,9 @@ BASE_PROJECT_DIR = Path(__file__).resolve().parent
 SYSTEM_PROMPT = BASE_PROJECT_DIR.parent / "jobFinderPrompt.md"
 USER_PROFILE = BASE_PROJECT_DIR.parent / "user_profile.json"
 
-OPENAI_API_KEY_FILE = BASE_CONFIG_DIR / "OpenAI_API_key.txt"
-
 # 4. ------------------- web_scrapper.py ---------------------------------
 
-EMBEDDING_MAX_COUNT = 1_500
+OFFERS_MAX_COUNT = 1_500 # offers scraped from all job boards together
 SUMMARIZE_MAX_COUNT = 10
 OFFSET = 0
 

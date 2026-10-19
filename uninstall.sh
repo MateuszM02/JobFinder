@@ -6,7 +6,6 @@
 # Always removes JobFinder's Python environment (.venv). Asks first (Enter = yes) before deleting
 # your saved reports, and before removing IntelligentWebScraper: then its own uninstaller runs (it asks
 # about your scrape history, the Claude CLI, Git and uv) and dependencies/IntelligentWebScrapper is deleted.
-# Your OpenAI API key file is kept.
 #
 # Environment variables:
 #   JOB_FINDER_AUTO_UNINSTALL=1   answer yes to every question, IntelligentWebScraper's included (remove everything)
@@ -68,5 +67,4 @@ remove_environment
 remove_reports
 remove_scraper
 echo
-echo "Your OpenAI API key ($config_dir/OpenAI_API_key.txt) was kept; other programs may use it."
 echo "Done. You can delete this folder ($here) now."

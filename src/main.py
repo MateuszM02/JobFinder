@@ -1,9 +1,7 @@
-from openai import OpenAI
-
 from analyzer import analyze_offers
-from configuration import ANALYSIS_THRESHOLD, OPENAI_API_KEY_FILE
-from embeddings import filter_offers_by_embedding
-from file_management import load_from_file, load_user_profile, save_output
+from configuration import ANALYSIS_THRESHOLD
+from file_management import load_user_profile, save_output
+from preselection import preselect_offers
 from WebScrappers.web_scrapper import add_descriptions, fetch_jobs
 
 
@@ -13,12 +11,11 @@ def full_pipeline():
     if not offers:
         raise ValueError("Nie udało się pobrać ofert!")
 
-    client = OpenAI(api_key=load_from_file(OPENAI_API_KEY_FILE))
     user_profile = load_user_profile()
 
-    # 2. Embedding – filtracja
+    # 2. Preselekcja przez Claude – filtracja
 
-    filtered_offers = filter_offers_by_embedding(client, offers, user_profile)
+    filtered_offers = preselect_offers(offers, user_profile)
 
     if len(filtered_offers) < ANALYSIS_THRESHOLD:
         print(f"[WARNING] Not enough offers to analyze for chatbot, expected at least {ANALYSIS_THRESHOLD}, got {len(filtered_offers)}")
@@ -27,7 +24,7 @@ def full_pipeline():
     add_descriptions(filtered_offers)
 
     # 3. Analiza przez model
-    result = analyze_offers(client, filtered_offers, user_profile)
+    result = analyze_offers(filtered_offers, user_profile)
 
     # 4. Zapisz
     save_output(result)

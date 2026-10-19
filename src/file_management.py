@@ -2,7 +2,7 @@ from datetime import datetime
 import json
 import os
 
-from configuration import OFFERS_DIR, USER_PROFILE, EMBEDDING_MAX_COUNT, SUMMARIZE_MAX_COUNT, OFFSET
+from configuration import OFFERS_DIR, USER_PROFILE, OFFERS_MAX_COUNT, SUMMARIZE_MAX_COUNT, OFFSET
 
 
 def load_from_file(filename) -> str:
@@ -44,7 +44,7 @@ def load_user_profile():
 def generate_report_filename():
     OFFERS_DIR.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    return OFFERS_DIR / f"best_offers_{EMBEDDING_MAX_COUNT}_{SUMMARIZE_MAX_COUNT}_{OFFSET}_{timestamp}.txt"
+    return OFFERS_DIR / f"best_offers_{OFFERS_MAX_COUNT}_{SUMMARIZE_MAX_COUNT}_{OFFSET}_{timestamp}.txt"
 
 
 def json_to_human_report(data):
@@ -59,7 +59,7 @@ def json_to_human_report(data):
         stanowisko = offer.get("stanowisko", "")
         szczegoly = offer.get("szczegoly", {})
         streszczenie = offer.get("streszczenie_opisu", "")
-        dopasowanie = offer.get("dopasowanie_procent", 0)
+        dopasowanie = offer.get("dopasowanie_procent", "")
         dop_szcz = offer.get("dopasowanie_szczegoly", {})
         zalety = offer.get("zalety", [])
         wady = offer.get("wady_ryzyka", [])
@@ -81,7 +81,7 @@ def json_to_human_report(data):
         lines.append(streszczenie)
         lines.append("")
 
-        lines.append(f"Dopasowanie do preferencji - {dopasowanie}%:")
+        lines.append(f"Dopasowanie do preferencji - {dopasowanie}%:" if dopasowanie != "" else "Dopasowanie do preferencji:")
         lines.append(f"- Technologie: {dop_szcz.get('technologie', '')}")
         lines.append(f"- Poziom doświadczenia: {dop_szcz.get('poziom_doswiadczenia', '')}")
         lines.append(f"- Wynagrodzenie: {dop_szcz.get('wynagrodzenie', '')}")

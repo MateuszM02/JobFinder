@@ -1,0 +1,57 @@
+import json
+import shutil
+import subprocess
+
+from configuration import CLAUDE_COMMAND, CLAUDE_TIMEOUT
+
+# Passed on the command line, so a single line; everything long (instructions, offers) goes to stdin.
+TASK = "Follow the instructions at the start of the input. Reply with only the JSON."
+
+
+class ClaudeError(RuntimeError):
+    pass
+
+
+def run_claude(model, stdin_text, timeout=CLAUDE_TIMEOUT):
+    """One `claude -p` call (your Claude subscription) -> (reply text, usage dict).
+
+    Offers are scraped from the web, so they are untrusted: the CLI runs with every tool disabled.
+    """
+    command = shutil.which(CLAUDE_COMMAND)
+    if not command:
+        raise ClaudeError(f"'{CLAUDE_COMMAND}' not found. Run install.ps1 / install.sh (it offers the Claude CLI), then `claude auth login`.")
+
+    args = [command, "-p", TASK, "--model", model, "--tools", "", "--no-session-persistence", "--output-format", "json"]
+    try:
+        result = subprocess.run(args, input=stdin_text, capture_output=True, text=True, encoding="utf-8",
+                                errors="replace", timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise ClaudeError(f"Claude CLI gave no answer in {timeout} s")
+
+    try:
+        reply = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        reply = {}
+    if result.returncode != 0 or reply.get("is_error") or "result" not in reply:
+        detail = (reply.get("result") or result.stderr or result.stdout or "").strip()[:500]
+        raise ClaudeError(f"Claude CLI failed (exit code {result.returncode}): {detail}")
+
+    return reply["result"], reply.get("usage", {})
+
+
+def extract_json(text):
+    """The first JSON object or array in a reply (tolerates code fences and chatter), or None."""
+    decoder = json.JSONDecoder()
+    for start in (i for i, ch in enumerate(text) if ch in "{["):
+        try:
+            value, _ = decoder.raw_decode(text[start:])
+            return value
+        except json.JSONDecodeError:
+            continue
+    return None
+
+
+def describe_usage(usage):
+    tokens_in = sum(usage.get(k, 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+    tokens_out = usage.get("output_tokens", 0)
+    return f"{tokens_in + tokens_out} tokens (input: {tokens_in}, output: {tokens_out})"

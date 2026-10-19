@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 
 from configuration import (
-    DESCRIPTION_TIMEOUT, DESCRIPTION_WORKERS, EMBEDDING_MAX_COUNT,
+    DESCRIPTION_TIMEOUT, DESCRIPTION_WORKERS, OFFERS_MAX_COUNT,
     SCRAPER_COMMAND, SCRAPER_MAX_PAGES, SCRAPER_TIMEOUT,
 )
 from WebScrappers.bulldogjob import fetch_bulldog_jobs
@@ -26,7 +26,7 @@ OFFER_COLUMNS = {
     "tryb_pracy": ("work_mode", "workplace", "remote", "tryb"),
     "opis": ("description", "opis"),
 }
-NOT_TEXT_COLUMNS = ("url", "logo", "link")
+NOT_TEXT_COLUMNS = ("url", "logo", "link", "typename")
 
 
 class ScraperError(RuntimeError):
@@ -69,30 +69,42 @@ def scrape(url, max_records, max_pages=None, timeout=SCRAPER_TIMEOUT, check_upda
     return records
 
 
-def column_values(record, field):
-    words = OFFER_COLUMNS[field]
+def text_columns(record):
+    """(name, text) of the columns holding text; flags and numbers (showSalary: false, ...) are not text."""
     return [
-        str(value).strip()
+        (name, value.strip())
         for name, value in record.items()
-        if value not in (None, "")
-        and any(word in name.lower() for word in words)
+        if isinstance(value, str) and value.strip()
         and not any(word in name.lower() for word in NOT_TEXT_COLUMNS)
     ]
+
+
+def column_values(record, field):
+    words = OFFER_COLUMNS[field]
+    return [value for name, value in text_columns(record) if any(word in name.lower() for word in words)]
 
 
 def first_value(record, field):
     return next(iter(column_values(record, field)), "")
 
 
-def to_offer(record, default_location=""):
-    """Turn one IntelligentWebScraper record into JobFinder's offer, or None when it is not an offer."""
-    link = record.get("url")
+def work_mode(record):
+    """The work mode the board names, or "remote" when it flags the offer remote (remote: true)."""
+    flagged = any(value is True and name.lower().rsplit(".", 1)[-1] == "remote" for name, value in record.items())
+    return first_value(record, "tryb_pracy") or ("remote" if flagged else "")
+
+
+def to_offer(record, offer_url=None):
+    """Turn one IntelligentWebScraper record into JobFinder's offer, or None when it is not an offer.
+
+    Only what the job board shows: a field it does not show stays empty, nothing is guessed.
+    offer_url (e.g. "https://site/jobs/{id}") gives the link of records that carry only the board's offer id.
+    """
+    link = record.get("url") or (offer_url.format(id=record["id"]) if offer_url and record.get("id") else None)
     stanowisko = first_value(record, "stanowisko")
     if not link or not stanowisko:
         return None
 
-    lokalizacja = first_value(record, "lokalizacja") or default_location
-    remote = any(word in lokalizacja.lower() for word in ("remote", "zdal"))
     technologie = first_value(record, "technologie")
 
     return {
@@ -100,15 +112,15 @@ def to_offer(record, default_location=""):
         "firma": first_value(record, "firma"),
         "stanowisko": stanowisko,
         "technologie": [t.strip() for t in re.split(r"[|,]", technologie) if t.strip()],
-        "wynagrodzenie": " ".join(column_values(record, "wynagrodzenie")) or "unknown salary",
-        "lokalizacja": lokalizacja,
-        "tryb_pracy": first_value(record, "tryb_pracy") or ("remote" if remote else "office"),
+        "wynagrodzenie": " ".join(column_values(record, "wynagrodzenie")),
+        "lokalizacja": first_value(record, "lokalizacja"),
+        "tryb_pracy": work_mode(record),
         "link": link,
     }
 
 
-def to_offers(records, default_location=""):
-    return [offer for offer in (to_offer(record, default_location) for record in records) if offer]
+def to_offers(records, offer_url=None):
+    return [offer for offer in (to_offer(record, offer_url) for record in records) if offer]
 
 
 def description(record):
@@ -116,18 +128,18 @@ def description(record):
     text = first_value(record, "opis")
     if text:
         return text
-    known = OFFER_COLUMNS["stanowisko"] + OFFER_COLUMNS["firma"] + NOT_TEXT_COLUMNS
+    known = OFFER_COLUMNS["stanowisko"] + OFFER_COLUMNS["firma"]
     return "\n".join(
         f"{name}: {value}"
-        for name, value in record.items()
-        if value not in (None, "") and not any(word in name.lower() for word in known)
+        for name, value in text_columns(record)
+        if not any(word in name.lower() for word in known)
     )
 
 
 def fetch_jobs():
     """Offers from every job board, taken in turns so no board crowds out the others."""
     boards = [fetch_bulldog_jobs, fetch_justjoin_jobs]
-    per_board = EMBEDDING_MAX_COUNT // len(boards)
+    per_board = OFFERS_MAX_COUNT // len(boards)
     results = [fetch(scrape_offers, per_board) for fetch in boards]
 
     offers, seen = [], set()
@@ -139,9 +151,9 @@ def fetch_jobs():
     return offers
 
 
-def scrape_offers(url, max_records, default_location=""):
-    """Offers from one job board listing; default_location fills offers whose location the page does not show."""
-    return to_offers(scrape(url, max_records, max_pages=SCRAPER_MAX_PAGES), default_location)
+def scrape_offers(url, max_records, offer_url=None):
+    """Offers from one job board listing (offer_url: see to_offer)."""
+    return to_offers(scrape(url, max_records, max_pages=SCRAPER_MAX_PAGES), offer_url)
 
 
 def fetch_description(offer):
