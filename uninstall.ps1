@@ -71,7 +71,7 @@ function Invoke-Uninstall {
         try { & $step } catch { Write-Warning "$step failed: $($_.Exception.Message)" }
     }
     Write-Host ""
-    Write-Host "Done. You can delete this folder ($here) now."
+    Write-Host "Done. You can delete this folder ($here) now; your profile and settings in YourData\ go with it."
 }
 
 Invoke-Uninstall

@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 
 from configuration import (
     DESCRIPTION_TIMEOUT, DESCRIPTION_WORKERS, OFFERS_MAX_COUNT,
@@ -20,7 +21,7 @@ from WebScrappers.just_join import fetch_justjoin_jobs
 OFFER_COLUMNS = {
     "firma": ("company", "employer", "firma"),
     "stanowisko": ("title", "position", "stanowisko"),
-    "technologie": ("skill", "tag", "technolog", "stack"),
+    "technologie": ("skill", "tag", "technologie", "stack"),
     "wynagrodzenie": ("salary", "wynagrodzenie"),
     "lokalizacja": ("location", "city", "lokalizacja"),
     "tryb_pracy": ("work_mode", "workplace", "remote", "tryb"),
@@ -33,8 +34,11 @@ class ScraperError(RuntimeError):
     pass
 
 
-def scrape(url, max_records, max_pages=None, timeout=SCRAPER_TIMEOUT, check_updates=True):
-    """Run `intelligent-web-scraper scrape` and return its records (a list of dicts)."""
+def scrape(url, max_records, max_pages=None, timeout=SCRAPER_TIMEOUT, check_updates=True, announce=True):
+    """Run `intelligent-web-scraper scrape` and return its records (a list of dicts).
+
+    announce: say before it starts (for long scrapes; the result is always reported).
+    """
     command = shutil.which(SCRAPER_COMMAND)
     if not command:
         raise ScraperError(f"'{SCRAPER_COMMAND}' not found. Run install.ps1 (Windows) or install.sh (macOS / Linux) first.")
@@ -49,6 +53,10 @@ def scrape(url, max_records, max_pages=None, timeout=SCRAPER_TIMEOUT, check_upda
         if max_pages:
             args += ["--max-pages", str(max_pages)]
 
+        if announce:
+            pages = f", at most {max_pages} pages" if max_pages else ""
+            print(f"[INFO] {url}: scraping up to {max_records} records{pages} (can take a few minutes, gives up after {timeout // 60} min)...")
+        start_time = time.perf_counter()
         try:
             result = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace",
                                     env=env, timeout=timeout)
@@ -65,7 +73,7 @@ def scrape(url, max_records, max_pages=None, timeout=SCRAPER_TIMEOUT, check_upda
         records = json.loads(output.read_text(encoding="utf-8"))
 
     done = next((line for line in reversed(log) if line.startswith("Done:")), f"{len(records)} records")
-    print(f"[INFO] {url}: {done}")
+    print(f"[INFO] {url}: {done.rstrip('.')} in {time.perf_counter() - start_time:.0f} s")
     return records
 
 
@@ -148,6 +156,8 @@ def fetch_jobs():
             seen.add(offer["link"])
             offers.append(offer)
 
+    found = sum(len(result) for result in results)
+    print(f"[INFO] Offers from all job boards: {len(offers)} ({found - len(offers)} duplicates dropped)")
     return offers
 
 
@@ -158,7 +168,7 @@ def scrape_offers(url, max_records, offer_url=None):
 
 def fetch_description(offer):
     try:
-        records = scrape(offer["link"], 1, timeout=DESCRIPTION_TIMEOUT, check_updates=False)
+        records = scrape(offer["link"], 1, timeout=DESCRIPTION_TIMEOUT, check_updates=False, announce=False)
         offer["opis"] = description(records[0]) if records else ""
     except Exception as e:
         print(f"[WARNING] No description for {offer['link']}: {e}")
@@ -167,5 +177,10 @@ def fetch_description(offer):
 
 
 def add_descriptions(offers):
+    print(f"[INFO] Reading the full descriptions of {len(offers)} offers from their own pages ({DESCRIPTION_WORKERS} at a time)...")
+    start_time = time.perf_counter()
     with ThreadPoolExecutor(max_workers=DESCRIPTION_WORKERS) as pool:
-        return list(pool.map(fetch_description, offers))
+        offers = list(pool.map(fetch_description, offers))
+    found = sum(1 for offer in offers if offer["opis"])
+    print(f"[INFO] Descriptions found for {found}/{len(offers)} offers in {time.perf_counter() - start_time:.0f} s")
+    return offers

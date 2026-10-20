@@ -67,4 +67,4 @@ remove_environment
 remove_reports
 remove_scraper
 echo
-echo "Done. You can delete this folder ($here) now."
+echo "Done. You can delete this folder ($here) now; your profile and settings in YourData/ go with it."

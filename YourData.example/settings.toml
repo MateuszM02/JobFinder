@@ -1,0 +1,28 @@
+# Your JobFinder search. Change any value, save, and run JobFinder again.
+# An example: install.ps1 / install.sh copies this folder to YourData/, which is yours to edit.
+
+# How many offers to scrape from all job boards together (shared evenly between the boards).
+offers_to_scrape = 1000
+
+# How many of them Claude keeps and describes in the report.
+offers_in_report = 10
+
+# If Claude keeps fewer offers than this, no report is written.
+min_offers_for_report = 5
+
+# At most this many listing pages per job board (about 50 offers per page).
+max_pages_per_board = 20
+
+[bulldogjob]
+# Cities in Bulldogjob's search filter, as on bulldogjob.pl; "Remote" means remote offers.
+cities = ["Wrocław", "Remote"]
+
+[justjoin]
+# JustJoin.it listings, scraped in this order until there are enough offers:
+# the part of the address after justjoin.it/job-offers/ ("wroclaw", "krakow", "remote", "all-locations", ...).
+listings = ["wroclaw", "remote"]
+
+[claude]
+# Claude models (aliases of the Claude CLI: "haiku", "sonnet", "opus").
+preselection_model = "haiku"   # reads every scraped offer, so a fast and cheap one
+analysis_model = "sonnet"      # writes the report on the kept offers

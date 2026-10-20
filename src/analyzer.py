@@ -9,7 +9,7 @@ from file_management import load_from_file
 def analyze_offers(offers, user_profile):
     system_prompt = load_from_file(SYSTEM_PROMPT)
 
-    print(f"[DEBUG] Sending Claude CLI request to analyze {len(offers)} offers")
+    print(f"[INFO] Claude ({ANALYSIS_MODEL}) is ranking and describing {len(offers)} offers (usually 30-60 s)...")
     start_time = time.perf_counter()
 
     stdin_text = "\n\n".join([
@@ -22,8 +22,7 @@ def analyze_offers(offers, user_profile):
 
     duration = time.perf_counter() - start_time
 
-    print(f"[INFO] Claude analysis of {len(offers)} offers used {describe_usage(usage)}")
-    print(f"[INFO] Claude analysis took {duration:.2f} seconds")
+    print(f"[INFO] Claude analysis of {len(offers)} offers done in {duration:.0f} s, used {describe_usage(usage)}")
 
     report = extract_json(reply)
     return json.dumps(report, ensure_ascii=False) if isinstance(report, dict) else reply

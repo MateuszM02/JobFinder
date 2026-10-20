@@ -4,3 +4,6 @@ __pycache__/
 # Filled by install.ps1 / install.sh (git clone of each dependency); only the README is tracked.
 dependencies/*
 !dependencies/README.md
+
+# Your profile and search settings (install.ps1 / install.sh copies YourData.example/ here)
+YourData/

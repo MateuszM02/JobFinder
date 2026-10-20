@@ -7,7 +7,8 @@
 # it into dependencies\IntelligentWebScrapper (or pulls it there when already cloned) and runs its own
 # installer, which installs uv, Python 3.12, the intelligent-web-scraper command and Chromium, and
 # offers the Claude CLI (JobFinder needs it too: every LLM call goes through it). Then it creates
-# JobFinder's own Python environment (.venv) with uv.
+# JobFinder's own Python environment (.venv) with uv, and YourData\ (your profile and search settings)
+# from YourData.example\ unless you already have it.
 # Safe to re-run to update (git pull first). uninstall.ps1 removes it all again.
 #
 # Environment variables:
@@ -44,6 +45,15 @@ if (-not (Test-Command git)) {
 }
 
 Get-Scraper $scraperDir
+
+# Your profile and search settings: started from the example once, never overwritten afterwards.
+$yourData = Join-Path $here "YourData"
+if (-not (Test-Path -LiteralPath $yourData)) {
+    Copy-Item -LiteralPath (Join-Path $here "YourData.example") -Destination $yourData -Recurse
+    Write-Host "Created YourData\ from YourData.example\. Describe yourself in YourData\user_profile.json and your search in YourData\settings.toml."
+} else {
+    Write-Host "Keeping your YourData\ folder as it is."
+}
 
 Write-Host ""
 Write-Host "Running IntelligentWebScraper's installer..."

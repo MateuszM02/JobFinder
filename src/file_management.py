@@ -20,7 +20,7 @@ def load_from_file(filename) -> str:
 
 def load_user_profile():
     if not os.path.exists(USER_PROFILE):
-        raise FileNotFoundError(f"Plik {USER_PROFILE} nie istnieje")
+        raise FileNotFoundError(f"Plik {USER_PROFILE} nie istnieje: uruchom instalator albo skopiuj YourData.example/ do YourData/")
 
     with open(USER_PROFILE, "r", encoding="utf-8") as f:
         data = json.load(f)
