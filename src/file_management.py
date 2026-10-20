@@ -1,6 +1,6 @@
 from datetime import datetime
 import json
-import os
+import tomllib
 
 from configuration import OFFERS_DIR, USER_PROFILE, OFFERS_MAX_COUNT, SUMMARIZE_MAX_COUNT, OFFSET
 
@@ -18,25 +18,29 @@ def load_from_file(filename) -> str:
     return key
 
 
+PROFILE_TEXT_FIELDS = ["stanowisko", "wynagrodzenie", "lokalizacja", "tryb_pracy", "preferencje"]
+
+
 def load_user_profile():
-    if not os.path.exists(USER_PROFILE):
-        raise FileNotFoundError(f"Plik {USER_PROFILE} nie istnieje: uruchom instalator albo skopiuj YourData.example/ do YourData/")
+    if not USER_PROFILE.exists():
+        raise SystemExit(f"{USER_PROFILE} not found. Run install.ps1 / install.sh, or copy YourData.example/ to YourData/ and edit it.")
 
-    with open(USER_PROFILE, "r", encoding="utf-8") as f:
-        data = json.load(f)
+    try:
+        with open(USER_PROFILE, "rb") as f:
+            data = tomllib.load(f)
+    except tomllib.TOMLDecodeError as e:
+        raise SystemExit(f"{USER_PROFILE} has an error: {e}")
+    data = {key: value.strip() if isinstance(value, str) else value for key, value in data.items()}
 
-    required_fields = [
-        "stanowisko",
-        "technologie",
-        "wynagrodzenie",
-        "lokalizacja",
-        "tryb_pracy",
-        "preferencje"
-    ]
-
-    for field in required_fields:
-        if field not in data:
-            raise ValueError(f"Brakuje pola '{field}' w pliku JSON")
+    found = [f"{field} is missing" for field in PROFILE_TEXT_FIELDS + ["technologie"] if field not in data]
+    found += [f'{field} must be text in quotes, e.g. {field} = "..." (it is {data[field]!r})'
+              for field in PROFILE_TEXT_FIELDS if field in data and not isinstance(data[field], str)]
+    technologies = data.get("technologie", [])
+    if not isinstance(technologies, list) or not all(isinstance(t, str) for t in technologies):
+        found.append(f'technologie must be a list, e.g. technologie = ["Python", "SQL"] (it is {technologies!r})')
+    if found:
+        raise SystemExit(f"{USER_PROFILE} needs fixing (see YourData.example/user_profile.toml):\n"
+                         + "\n".join(f"  - {p}" for p in found))
 
     return data
 

@@ -2,8 +2,8 @@
 #
 #   powershell -ExecutionPolicy Bypass -File JobFinder\uninstall.ps1
 #
-# Always removes JobFinder's Python environment (.venv). Asks first (Enter = yes) before deleting
-# your saved reports, and before removing IntelligentWebScraper: then its own uninstaller runs (it asks
+# Always removes the job-finder command. Asks first (Enter = yes) before deleting your reports
+# (FoundJobs\), and before removing IntelligentWebScraper: then its own uninstaller runs (it asks
 # about your scrape history, the Claude CLI, Git and uv) and dependencies\IntelligentWebScrapper is deleted.
 #
 # Environment variables:
@@ -12,7 +12,6 @@
 $ErrorActionPreference = "Continue"     # best effort: one failed step must not stop the others
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $scraperDir = Join-Path $here "dependencies\IntelligentWebScrapper"
-$configDir = Join-Path $env:USERPROFILE ".config"
 
 # Yes/no question (default yes). Never blocks when nobody can answer: then the answer is no.
 function Confirm-Step([string]$question) {
@@ -31,15 +30,19 @@ function Remove-Paths([string[]]$paths) {
 }
 
 function Remove-Environment {
+    if (Get-Command uv -ErrorAction SilentlyContinue) {
+        Write-Host "Removing the job-finder command..."
+        uv tool uninstall job-finder
+    }
     $caches = @(Get-ChildItem -LiteralPath (Join-Path $here "src") -Recurse -Directory -Filter "__pycache__" -ErrorAction SilentlyContinue |
         ForEach-Object { $_.FullName })
     Remove-Paths (@(Join-Path $here ".venv") + $caches)
 }
 
 function Remove-Reports {
-    $reports = Join-Path $configDir "jobs"
+    $reports = Join-Path $here "FoundJobs"
     if (-not (Test-Path -LiteralPath $reports)) { return }
-    if (Confirm-Step "Delete your saved JobFinder reports ($reports)?") {
+    if (Confirm-Step "Delete your JobFinder reports ($reports)?") {
         Remove-Paths @($reports)
     } else {
         Write-Host "Kept: $reports"
@@ -71,7 +74,7 @@ function Invoke-Uninstall {
         try { & $step } catch { Write-Warning "$step failed: $($_.Exception.Message)" }
     }
     Write-Host ""
-    Write-Host "Done. You can delete this folder ($here) now; your profile and settings in YourData\ go with it."
+    Write-Host "Done. You can delete this folder ($here) now; your profile and settings in YourData\ (and FoundJobs\, if kept) go with it."
 }
 
 Invoke-Uninstall

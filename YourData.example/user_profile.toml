@@ -1,0 +1,22 @@
+# Who you are and what job you want. JobFinder compares every offer with this.
+# Write in any language; Polish works well since the job boards and the report are Polish.
+
+# The role you are looking for.
+stanowisko = "Junior Python Developer"
+
+# Technologies you know or want to work with.
+technologie = ["Python", "SQL", "Django", "Docker"]
+
+# The salary you expect, and the contract type if it matters.
+wynagrodzenie = "8000 PLN b2b lub umowa o pracę"
+
+# Where you can work.
+lokalizacja = "Wrocław"
+
+# Remote, hybrid or in the office.
+tryb_pracy = "Zdalnie lub hybrydowo we Wrocławiu"
+
+# Anything else that matters to you. Several lines are fine between the triple quotes.
+preferencje = """
+Przyjazne dla osób bez doświadczenia komercyjnego, z mentoringiem
+"""

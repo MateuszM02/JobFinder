@@ -1,13 +1,23 @@
+"""JobFinder's settings: your search from YourData/settings.toml (which `job-finder` options can override),
+and the technical ones below.
+
+Other modules read the constants with `from configuration import X` when they are first imported, so
+overrides must be applied (apply_overrides) before the pipeline modules are imported: cli.py does that.
+"""
 from pathlib import Path
 import tomllib
 
-# 0. ------------------- your data (YourData/) ---------------------------
+from settings_spec import SETTINGS_SPEC, problem_with
+
+# 0. ------------------- your data (YourData/) and results (FoundJobs/) --
 
 BASE_PROJECT_DIR = Path(__file__).resolve().parent
-YOUR_DATA_DIR = BASE_PROJECT_DIR.parent / "YourData" # your profile and search settings (not in git)
-YOUR_DATA_EXAMPLE_DIR = BASE_PROJECT_DIR.parent / "YourData.example"
+PROJECT_DIR = BASE_PROJECT_DIR.parent
+YOUR_DATA_DIR = PROJECT_DIR / "YourData" # your profile and search settings (not in git)
+YOUR_DATA_EXAMPLE_DIR = PROJECT_DIR / "YourData.example"
 SETTINGS_FILE = YOUR_DATA_DIR / "settings.toml"
-USER_PROFILE = YOUR_DATA_DIR / "user_profile.json"
+USER_PROFILE = YOUR_DATA_DIR / "user_profile.toml"
+OFFERS_DIR = PROJECT_DIR / "FoundJobs" # where the reports are saved (not in git)
 
 
 def _load_settings():
@@ -21,25 +31,76 @@ def _load_settings():
         raise SystemExit(f"{SETTINGS_FILE} has an error: {e}")
 
 
-def _setting(*keys):
-    value = SETTINGS
+def _get(settings, keys):
+    value = settings
     for key in keys:
         if not isinstance(value, dict) or key not in value:
-            raise SystemExit(f"{SETTINGS_FILE} has no '{'.'.join(keys)}' (see {YOUR_DATA_EXAMPLE_DIR.name}/settings.toml).")
+            return None
         value = value[key]
     return value
 
 
+def problems(settings):
+    """Everything wrong with these settings: missing or invalid values, and limits that cannot work together."""
+    found = []
+    for setting in SETTINGS_SPEC:
+        value = _get(settings, setting.keys)
+        if value is None:
+            found.append(f"{setting.name} is missing (see {YOUR_DATA_EXAMPLE_DIR.name}/settings.toml)")
+        elif problem := problem_with(setting, value):
+            found.append(problem)
+    if not found:
+        scrape, report, minimum = (settings["offers_to_scrape"], settings["offers_in_report"], settings["min_offers_for_report"])
+        if report > scrape:
+            found.append(f"offers_in_report ({report}) can't be more than offers_to_scrape ({scrape})")
+        if minimum > report:
+            found.append(f"min_offers_for_report ({minimum}) can't be more than offers_in_report ({report}): no report would ever be written")
+    return found
+
+
+def apply_overrides(overrides):
+    """Use these values instead of settings.toml's ({keys: value}). Returns what is wrong with the result
+    (nothing is changed then), or an empty list."""
+    merged = {k: dict(v) if isinstance(v, dict) else v for k, v in SETTINGS.items()}
+    for keys, value in overrides.items():
+        section = merged
+        for key in keys[:-1]:
+            section = section.setdefault(key, {})
+        section[keys[-1]] = value
+    found = problems(merged)
+    if not found:
+        SETTINGS.clear()
+        SETTINGS.update(merged)
+        _set_constants()
+    return found
+
+
+def _set_constants():
+    global ANALYSIS_MODEL, ANALYSIS_THRESHOLD, PRESELECTION_MODEL, OFFERS_MAX_COUNT, SUMMARIZE_MAX_COUNT
+    global BULLDOGJOB_CITIES, JUSTJOIN_LISTINGS, SCRAPER_MAX_PAGES
+
+    # 1. analyzer.py
+    ANALYSIS_MODEL = SETTINGS["claude"]["analysis_model"] # Claude CLI model alias (sonnet = newest Sonnet)
+    ANALYSIS_THRESHOLD = SETTINGS["min_offers_for_report"] # don't run analysis if there are less offers than that
+
+    # 2. preselection.py
+    PRESELECTION_MODEL = SETTINGS["claude"]["preselection_model"] # it reads every scraped offer
+
+    # 4. web_scrapper.py
+    OFFERS_MAX_COUNT = SETTINGS["offers_to_scrape"] # offers scraped from all job boards together
+    SUMMARIZE_MAX_COUNT = SETTINGS["offers_in_report"]
+    BULLDOGJOB_CITIES = SETTINGS["bulldogjob"]["cities"]
+    JUSTJOIN_LISTINGS = SETTINGS["justjoin"]["listings"]
+    SCRAPER_MAX_PAGES = SETTINGS["max_pages_per_board"] # page limit of one job board listing (--max-pages), ~50 offers per page
+
+
 SETTINGS = _load_settings()
-
-# 1. ------------------- analyzer.py -------------------------------------
-
-ANALYSIS_MODEL = _setting("claude", "analysis_model") # Claude CLI model alias (sonnet = newest Sonnet)
-ANALYSIS_THRESHOLD = _setting("min_offers_for_report") # don't run analysis if there are less offers than that
+if _found := problems(SETTINGS):
+    raise SystemExit(f"{SETTINGS_FILE} needs fixing:\n" + "\n".join(f"  - {p}" for p in _found))
+_set_constants()
 
 # 2. ------------------- preselection.py ---------------------------------
 
-PRESELECTION_MODEL = _setting("claude", "preselection_model") # it reads every scraped offer
 PRESELECTION_BATCH = 200 # offers per Claude call; each batch gives its best SUMMARIZE_MAX_COUNT
 PRESELECTION_WORKERS = 4 # batches sent at the same time
 
@@ -49,24 +110,14 @@ CLAUDE_TIMEOUT = 10 * 60 # seconds for one Claude CLI call
 
 # 3. ------------------- file_management.py ------------------------------
 
-BASE_CONFIG_DIR = Path.home() / ".config"
-CONFIG_DIR = BASE_CONFIG_DIR / "jobs"
-OFFERS_DIR = CONFIG_DIR / "offers" # where LLM offerts will be stored
-
-SYSTEM_PROMPT = BASE_PROJECT_DIR.parent / "jobFinderPrompt.md"
+SYSTEM_PROMPT = PROJECT_DIR / "jobFinderPrompt.md"
 
 # 4. ------------------- web_scrapper.py ---------------------------------
 
-OFFERS_MAX_COUNT = _setting("offers_to_scrape") # offers scraped from all job boards together
-SUMMARIZE_MAX_COUNT = _setting("offers_in_report")
 OFFSET = 0
-
-BULLDOGJOB_CITIES = _setting("bulldogjob", "cities")
-JUSTJOIN_LISTINGS = _setting("justjoin", "listings")
 
 # Scraping is done by IntelligentWebScraper (dependencies/IntelligentWebScrapper, installed by install.ps1 / install.sh)
 SCRAPER_COMMAND = "intelligent-web-scraper"
-SCRAPER_MAX_PAGES = _setting("max_pages_per_board") # page limit of one job board listing (--max-pages), ~50 offers per page
 SCRAPER_TIMEOUT = 20 * 60 # seconds for scraping one job board listing
 DESCRIPTION_TIMEOUT = 3 * 60 # seconds for scraping one offer page
 DESCRIPTION_WORKERS = 4 # offer pages scraped at the same time

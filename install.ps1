@@ -7,8 +7,8 @@
 # it into dependencies\IntelligentWebScrapper (or pulls it there when already cloned) and runs its own
 # installer, which installs uv, Python 3.12, the intelligent-web-scraper command and Chromium, and
 # offers the Claude CLI (JobFinder needs it too: every LLM call goes through it). Then it creates
-# JobFinder's own Python environment (.venv) with uv, and YourData\ (your profile and search settings)
-# from YourData.example\ unless you already have it.
+# the job-finder command with uv, and YourData\ (your profile and search settings) from
+# YourData.example\ unless you already have it. Reports are saved in FoundJobs\.
 # Safe to re-run to update (git pull first). uninstall.ps1 removes it all again.
 #
 # Environment variables:
@@ -50,7 +50,7 @@ Get-Scraper $scraperDir
 $yourData = Join-Path $here "YourData"
 if (-not (Test-Path -LiteralPath $yourData)) {
     Copy-Item -LiteralPath (Join-Path $here "YourData.example") -Destination $yourData -Recurse
-    Write-Host "Created YourData\ from YourData.example\. Describe yourself in YourData\user_profile.json and your search in YourData\settings.toml."
+    Write-Host "Created YourData\ from YourData.example\. Describe yourself in YourData\user_profile.toml and your search in YourData\settings.toml."
 } else {
     Write-Host "Keeping your YourData\ folder as it is."
 }
@@ -65,9 +65,26 @@ if (-not (Test-Command intelligent-web-scraper)) {
 }
 
 Write-Host ""
-Write-Host "Creating JobFinder's Python environment (.venv)..."
-uv sync --project "$here" --python 3.12
-if ($LASTEXITCODE -ne 0) { throw "uv sync failed" }
+Write-Host "Installing the job-finder command..."
+# Editable: the command runs the code in this folder, so it finds YourData\ and FoundJobs\ here
+# and `git pull` takes effect without reinstalling.
+uv tool install --force --editable --python 3.12 "$here"
+if ($LASTEXITCODE -ne 0) { throw "uv tool install failed" }
+Remove-Item -LiteralPath (Join-Path $here ".venv") -Recurse -Force -ErrorAction SilentlyContinue   # used by versions before the command
+
+# Reports used to be saved in %USERPROFILE%\.config\jobs\offers; they belong in FoundJobs\ now.
+$oldReports = Join-Path $env:USERPROFILE ".config\jobs\offers"
+if (Test-Path -LiteralPath $oldReports) {
+    $foundJobs = Join-Path $here "FoundJobs"
+    New-Item -ItemType Directory -Force $foundJobs | Out-Null
+    Get-ChildItem -LiteralPath $oldReports -File | Move-Item -Destination $foundJobs -ErrorAction SilentlyContinue
+    if (-not (Get-ChildItem -LiteralPath $oldReports -Force)) {
+        Remove-Item -LiteralPath $oldReports
+        $oldJobs = Split-Path -Parent $oldReports
+        if (-not (Get-ChildItem -LiteralPath $oldJobs -Force)) { Remove-Item -LiteralPath $oldJobs }
+    }
+    Write-Host "Moved your earlier reports from $oldReports to FoundJobs\."
+}
 
 if (-not (Test-Command claude)) {
     Write-Host ""
@@ -75,4 +92,5 @@ if (-not (Test-Command claude)) {
 }
 
 Write-Host ""
-Write-Host "Done. Run JobFinder from its folder with:  uv run src/main.py"
+Write-Host "Done. Run JobFinder with:  job-finder   (job-finder --help lists the options; open a new terminal if it is not found)"
+Write-Host "Your profile and search: YourData\   Reports: FoundJobs\"

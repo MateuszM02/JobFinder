@@ -3,8 +3,8 @@
 #
 #   sh JobFinder/uninstall.sh
 #
-# Always removes JobFinder's Python environment (.venv). Asks first (Enter = yes) before deleting
-# your saved reports, and before removing IntelligentWebScraper: then its own uninstaller runs (it asks
+# Always removes the job-finder command. Asks first (Enter = yes) before deleting your reports
+# (FoundJobs/), and before removing IntelligentWebScraper: then its own uninstaller runs (it asks
 # about your scrape history, the Claude CLI, Git and uv) and dependencies/IntelligentWebScrapper is deleted.
 #
 # Environment variables:
@@ -13,7 +13,6 @@ set -u
 
 here="$(cd "$(dirname "$0")" && pwd)"
 scraper_dir="$here/dependencies/IntelligentWebScrapper"
-config_dir="$HOME/.config"
 
 # Ask a yes/no question (default yes). Never blocks when there is nobody to answer: then it is no.
 confirm() {
@@ -36,14 +35,18 @@ delete() {
 }
 
 remove_environment() {
+  if command -v uv >/dev/null 2>&1; then
+    echo "Removing the job-finder command..."
+    uv tool uninstall job-finder || true
+  fi
   delete "$here/.venv"
   find "$here/src" -type d -name __pycache__ 2>/dev/null | while IFS= read -r cache; do delete "$cache"; done
 }
 
 remove_reports() {
-  reports="$config_dir/jobs"
+  reports="$here/FoundJobs"
   [ -e "$reports" ] || return 0
-  if confirm "Delete your saved JobFinder reports ($reports)?"; then delete "$reports"; else echo "Kept: $reports"; fi
+  if confirm "Delete your JobFinder reports ($reports)?"; then delete "$reports"; else echo "Kept: $reports"; fi
 }
 
 remove_scraper() {
@@ -67,4 +70,4 @@ remove_environment
 remove_reports
 remove_scraper
 echo
-echo "Done. You can delete this folder ($here) now; your profile and settings in YourData/ go with it."
+echo "Done. You can delete this folder ($here) now; your profile and settings in YourData/ (and FoundJobs/, if kept) go with it."

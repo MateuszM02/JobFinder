@@ -8,8 +8,8 @@
 # it into dependencies/IntelligentWebScrapper (or pulls it there when already cloned) and runs its own
 # installer, which installs uv, Python 3.12, the intelligent-web-scraper command and Chromium, and
 # offers the Claude CLI (JobFinder needs it too: every LLM call goes through it). Then it creates
-# JobFinder's own Python environment (.venv) with uv, and YourData/ (your profile and search settings)
-# from YourData.example/ unless you already have it.
+# the job-finder command with uv, and YourData/ (your profile and search settings) from
+# YourData.example/ unless you already have it. Reports are saved in FoundJobs/.
 # Safe to re-run to update (git pull first). uninstall.sh removes it all again.
 #
 # Environment variables:
@@ -55,7 +55,7 @@ get_scraper "$scraper_dir"
 # Your profile and search settings: started from the example once, never overwritten afterwards.
 if [ ! -e "$here/YourData" ]; then
   cp -R "$here/YourData.example" "$here/YourData"
-  echo "Created YourData/ from YourData.example/. Describe yourself in YourData/user_profile.json and your search in YourData/settings.toml."
+  echo "Created YourData/ from YourData.example/. Describe yourself in YourData/user_profile.toml and your search in YourData/settings.toml."
 else
   echo "Keeping your YourData/ folder as it is."
 fi
@@ -72,8 +72,20 @@ have intelligent-web-scraper || {
 }
 
 echo
-echo "Creating JobFinder's Python environment (.venv)..."
-uv sync --project "$here" --python 3.12 || { echo "uv sync failed" >&2; exit 1; }
+echo "Installing the job-finder command..."
+# Editable: the command runs the code in this folder, so it finds YourData/ and FoundJobs/ here
+# and `git pull` takes effect without reinstalling.
+uv tool install --force --editable --python 3.12 "$here" || { echo "uv tool install failed" >&2; exit 1; }
+rm -rf "$here/.venv"   # used by versions before the command
+
+# Reports used to be saved in ~/.config/jobs/offers; they belong in FoundJobs/ now.
+old_reports="$HOME/.config/jobs/offers"
+if [ -d "$old_reports" ]; then
+  mkdir -p "$here/FoundJobs"
+  for report in "$old_reports"/*; do [ -f "$report" ] && mv "$report" "$here/FoundJobs/"; done
+  rmdir "$old_reports" "$HOME/.config/jobs" 2>/dev/null || true
+  echo "Moved your earlier reports from $old_reports to FoundJobs/."
+fi
 
 if ! have claude; then
   echo
@@ -81,4 +93,5 @@ if ! have claude; then
 fi
 
 echo
-echo "Done. Run JobFinder from its folder with:  uv run src/main.py"
+echo "Done. Run JobFinder with:  job-finder   (job-finder --help lists the options; open a new terminal if it is not found)"
+echo "Your profile and search: YourData/   Reports: FoundJobs/"

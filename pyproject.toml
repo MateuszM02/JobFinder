@@ -1,11 +1,22 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
 [project]
 name = "job-finder"
-version = "0.1.0"
+version = "0.2.0"
 description = "Finds the job offers that fit your profile: scrapes job boards, then Claude preselects and ranks them."
-requires-python = ">=3.11"          # tomllib reads YourData/settings.toml
+requires-python = ">=3.11"          # tomllib reads YourData/*.toml
 dependencies = []
 # Nothing beyond the standard library. JobFinder runs two commands that install.ps1 / install.sh set up:
 # intelligent-web-scraper (from dependencies/IntelligentWebScrapper) and the Claude CLI (claude).
 
-[tool.uv]
-package = false          # JobFinder runs from src/ (uv run src/main.py); nothing to build
+[project.scripts]
+job-finder = "cli:main"
+
+# install.ps1 / install.sh install the job-finder command in editable mode (uv tool install --editable):
+# it runs the code in src/ of this folder, so YourData/ and FoundJobs/ are found next to it, and
+# `git pull` takes effect without reinstalling.
+[tool.hatch.build.targets.wheel]
+only-include = ["src"]
+sources = ["src"]

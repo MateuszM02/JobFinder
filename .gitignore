@@ -7,3 +7,10 @@ dependencies/*
 
 # Your profile and search settings (install.ps1 / install.sh copies YourData.example/ here)
 YourData/
+
+# Reports written by JobFinder
+FoundJobs/
+
+# Caches of tools (ruff: linter) and uv's lock file (JobFinder has no dependencies to lock)
+.ruff_cache/
+uv.lock
