@@ -44,28 +44,27 @@ def test_equal_limits_are_fine():
 
 # ------------------------------------------------------------------ websites.toml
 def test_the_example_websites():
-    assert configuration.ALL_WEBSITES == [
-        {"name": "Bulldogjob", "listings": ["https://bulldogjob.pl/companies/jobs/s/city,Wrocław,Remote"]},
-        {"name": "JustJoin.it", "listings": ["https://justjoin.it/job-offers/wroclaw", "https://justjoin.it/job-offers/remote"]},
-    ]
+    assert configuration.ALL_WEBSITES == ["bulldogjob.pl", "justjoin.it"]
 
 
-def test_a_website_without_a_name_is_called_by_its_address():
-    websites, found = websites_from({"website": [{"listings": ["https://www.pracuj.pl/praca/wroclaw?rd=0"]}]})
-    assert found == [] and websites == [{"name": "pracuj.pl", "listings": ["https://www.pracuj.pl/praca/wroclaw?rd=0"]}]
+def test_websites_are_kept_as_bare_addresses():
+    websites, found = websites_from({"websites": ["https://www.JustJoin.it/", "nofluffjobs.com", " pracuj.pl "]})
+    assert found == [] and websites == ["justjoin.it", "nofluffjobs.com", "pracuj.pl"]
 
 
 @pytest.mark.parametrize("data, message", [
-    ({}, "no websites: add at least one [[website]]"),
-    ({"website": []}, "no websites"),
-    ({"website": [{"name": "A"}]}, "website 1: listings must be a list of addresses"),
-    ({"website": [{"listings": "https://justjoin.it"}]}, "website 1: listings must be a list of addresses"),
-    ({"website": [{"listings": []}]}, "website 1: listings must be a list of addresses"),
-    ({"website": [{"listings": ["justjoin.it/job-offers"]}]}, "website 1: these listings are not web addresses (https://...): ['justjoin.it/job-offers']"),
-    ({"website": [{"listings": ["ftp://x.pl/a"]}]}, "these listings are not web addresses"),
-    ({"website": [{"listings": ["https://a.pl/x"]}, {"name": 5, "listings": ["https://b.pl"]}]}, "website 2: name must be text in quotes"),
-    ({"website": [{"name": "Jobs", "listings": ["https://a.pl"]}, {"name": "jobs", "listings": ["https://b.pl"]}]},
-     'two websites are called "jobs": give them different names'),
+    ({}, 'no websites: write them as websites = ["justjoin.it", "bulldogjob.pl"]'),
+    ({"websites": []}, "no websites"),
+    ({"websites": "justjoin.it"}, "no websites"),
+    ({"website": [{"listings": ["https://justjoin.it"]}]}, "no websites"),           # the old format
+    ({"websites": ["justjoin.it/job-offers/wroclaw"]},
+     '"justjoin.it/job-offers/wroclaw": write only the website address, "justjoin.it" (its listing pages are found automatically)'),
+    ({"websites": ["https://justjoin.it?page=2"]}, 'write only the website address, "justjoin.it"'),
+    ({"websites": ["justjoin"]}, '"justjoin" is not a website address, e.g. "justjoin.it"'),
+    ({"websites": ["ftp://x.pl"]}, '"ftp://x.pl" is not a website address'),
+    ({"websites": [5]}, "5 is not a website address: write it in quotes"),
+    ({"websites": [""]}, "is not a website address"),
+    ({"websites": ["x.pl", "https://www.x.pl"]}, '"x.pl" is listed twice'),
 ])
 def test_a_wrong_website_entry_is_explained(data, message):
     _, found = websites_from(data)
@@ -104,7 +103,8 @@ def your_data(data_root, **files):
                        '[claude]\npreselection_model = "haiku"\nanalysis_model = "sonnet"\n'},
      "settings.toml needs fixing:\n  - offers_to_scrape must be a whole number, 1 or more (it is 'lots')"),
     ({"websites_toml": None}, "websites.toml not found"),
-    ({"websites_toml": "[[website]]\nname = \"A\"\n"}, "websites.toml needs fixing:\n  - website 1: listings must be a list of addresses"),
+    ({"websites_toml": 'websites = ["justjoin.it/job-offers"]\n'},
+     'websites.toml needs fixing:\n  - "justjoin.it/job-offers": write only the website address, "justjoin.it"'),
 ])
 def test_a_broken_file_is_explained_before_anything_runs(data_root, files, message):
     result = run_cli(data_root=your_data(data_root, **files))

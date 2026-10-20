@@ -22,11 +22,11 @@ def full_pipeline():
     step(1, f"Reading your profile ({config.USER_PROFILE.parent.name}/{config.USER_PROFILE.name}), settings and websites")
     user_profile = load_user_profile()
     print(f"[INFO] Looking for: {user_profile['stanowisko']} ({user_profile['lokalizacja']}, {user_profile['tryb_pracy']})")
-    print(f"[INFO] Websites: {', '.join(website['name'] for website in config.WEBSITES)}")
+    print(f"[INFO] Websites: {', '.join(config.WEBSITES)}")
 
     # 2. Pobranie ofert
     step(2, "Fetching offers from the websites")
-    offers = fetch_jobs()
+    offers = fetch_jobs(user_profile)
     if not offers:
         raise RuntimeError("no offers could be fetched from any job board (see the messages above)")
 

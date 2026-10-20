@@ -1,16 +1,19 @@
-"""Which column of each website's pages holds the job title, the company, the salary, ...
-
-IntelligentWebScraper reads any page by itself, but names the columns itself too, per website ("title"
-on one, "position" on another). The first time a website shows columns JobFinder has not seen, Claude
-(the preselection model) matches them with JobFinder's fields once. The answer is kept in
-YourData/schema_cache.json under the website's address alone ("justjoin.it") and reused next time:
+"""YourData/schema_cache.json, what JobFinder learned about each website, under its bare address:
 
 {
   "justjoin.it": {
-    "listing": {"columns": [every column Claude has seen], "fields": {"stanowisko": ["title"], ...}},
-    "offer": {"columns": [...], "fields": {"opis": ["description"]}}
+    "listings": {"for": {the profile values they fit}, "urls": [its listing pages]},   (listing_finder.py)
+    "columns": {
+      "listing": {"columns": [every column Claude has seen], "fields": {"stanowisko": ["title"], ...}},
+      "offer": {"columns": [...], "fields": {"opis": ["description"]}}
+    }
   }
 }
+
+This module: which column of a website's pages holds the job title, the company, the salary, ...
+IntelligentWebScraper reads any page by itself, but names the columns itself too, per website ("title"
+on one, "position" on another). The first time a website shows columns JobFinder has not seen, Claude
+(the preselection model) matches them with JobFinder's fields once, and the answer is reused.
 
 A field can have several columns: the first one with a value is used (all of them for the salary and
 the description). Columns of numbered lists ("jobLocation[0]...", "jobLocation[1]...") count as one,
@@ -61,7 +64,7 @@ column whose values really are that field: a true / false column only when its n
 means (e.g. "remote" for the work mode), never ids, links, logos or dates.
 """
 
-_lock = threading.Lock() # offer pages are read in parallel: one question per website at a time
+CACHE_LOCK = threading.RLock() # offer pages are read in parallel: one question per website at a time
 
 
 def column_name(name):
@@ -152,9 +155,9 @@ def field_columns(url, kind, records, ask=ask_claude, announce=True):
     """{field: [columns]} for this website's pages of this kind ("listing" or "offer"): from
     schema_cache.json, asking Claude first when these records have columns it has not seen yet."""
     site = host(url)
-    with _lock:
+    with CACHE_LOCK:
         cache = load_cache()
-        entry = cache.get(site, {}).get(kind) or {"columns": [], "fields": {}}
+        entry = cache.get(site, {}).get("columns", {}).get(kind) or {"columns": [], "fields": {}}
         new = [c for c in columns_of(records) if c not in entry["columns"]]
         required = REQUIRED_FIELD[kind]
         needed = bool(new) and (
@@ -171,7 +174,7 @@ def field_columns(url, kind, records, ask=ask_claude, announce=True):
         watch = Stopwatch()
         mapping, usage = ask(kind, records)
         fields = {field: list(dict.fromkeys(entry["fields"].get(field, []) + mapping.get(field, []))) for field in PAGE_FIELDS[kind]}
-        cache.setdefault(site, {})[kind] = {"columns": entry["columns"] + new, "fields": fields}
+        cache.setdefault(site, {}).setdefault("columns", {})[kind] = {"columns": entry["columns"] + new, "fields": fields}
         save_cache(cache)
         found = ", ".join(f"{field} <- {' / '.join(columns)}" for field, columns in fields.items() if columns) or "none"
         unmatched = [field for field, columns in fields.items() if not columns]

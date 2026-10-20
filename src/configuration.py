@@ -23,7 +23,7 @@ YOUR_DATA_EXAMPLE_DIR = PROJECT_DIR / "YourData.example"
 SETTINGS_FILE = YOUR_DATA_DIR / "settings.toml"
 WEBSITES_FILE = YOUR_DATA_DIR / "websites.toml"
 USER_PROFILE = YOUR_DATA_DIR / "user_profile.toml"
-SCHEMA_CACHE_FILE = YOUR_DATA_DIR / "schema_cache.json" # which column of each website is the title, company, ...
+SCHEMA_CACHE_FILE = YOUR_DATA_DIR / "schema_cache.json" # each website's listing pages, and which column is the title, company, ...
 OFFERS_DIR = DATA_ROOT / "FoundJobs" # where the reports are saved (not in git)
 
 
@@ -72,27 +72,28 @@ def host(url):
 
 
 def websites_from(data):
-    """(websites, problems) from the contents of websites.toml. Each website: {"name": ..., "listings": [...]}."""
-    entries = data.get("website")
+    """(websites, problems) from the contents of websites.toml: the websites' bare addresses, e.g.
+    ["bulldogjob.pl", "justjoin.it"]. Their listing pages are found automatically (listing_finder.py)."""
+    entries = data.get("websites")
     if not isinstance(entries, list) or not entries:
-        return [], [f'no websites: add at least one [[website]] with listings = ["https://..."] (see {YOUR_DATA_EXAMPLE_DIR.name}/websites.toml)']
+        return [], [f'no websites: write them as websites = ["justjoin.it", "bulldogjob.pl"] (see {YOUR_DATA_EXAMPLE_DIR.name}/websites.toml)']
     websites, found = [], []
-    for number, entry in enumerate(entries, 1):
-        listings = entry.get("listings") if isinstance(entry, dict) else None
-        if not isinstance(listings, list) or not listings:
-            found.append(f'website {number}: listings must be a list of addresses, e.g. listings = ["https://justjoin.it/job-offers/wroclaw"]')
+    for entry in entries:
+        if not isinstance(entry, str) or not entry.strip():
+            found.append(f'{entry!r} is not a website address: write it in quotes, e.g. "justjoin.it"')
             continue
-        bad = [url for url in listings if not isinstance(url, str) or urlsplit(url).scheme not in ("http", "https") or not host(url)]
-        if bad:
-            found.append(f"website {number}: these listings are not web addresses (https://...): {bad}")
-            continue
-        name = entry.get("name") or host(listings[0])
-        if not isinstance(name, str):
-            found.append(f"website {number}: name must be text in quotes (it is {name!r})")
-            continue
-        websites.append({"name": name, "listings": listings})
-    names = [w["name"].lower() for w in websites]
-    found += [f'two websites are called "{n}": give them different names' for n in sorted({n for n in names if names.count(n) > 1})]
+        text = entry.strip()
+        address = text if "://" in text else "https://" + text
+        parts = urlsplit(address)
+        site = host(address)
+        if parts.scheme not in ("http", "https") or not site or "." not in site:
+            found.append(f'"{text}" is not a website address, e.g. "justjoin.it"')
+        elif parts.path.strip("/") or parts.query or parts.fragment:
+            found.append(f'"{text}": write only the website address, "{site}" (its listing pages are found automatically)')
+        elif site in websites:
+            found.append(f'"{site}" is listed twice')
+        else:
+            websites.append(site)
     return websites, found
 
 
@@ -114,17 +115,14 @@ def apply_overrides(overrides):
 
 
 def select_websites(names):
-    """Search only these websites of websites.toml this run (by name or address, any letter case).
+    """Search only these websites of websites.toml this run (any letter case, with or without www. or https://).
     Returns what is wrong (nothing is changed then), or an empty list."""
     global WEBSITES
-    known = {key: website for website in ALL_WEBSITES
-             for key in (website["name"].lower(), *(host(url) for url in website["listings"]))}
-    unknown = [name for name in names if name.lower().removeprefix("www.") not in known]
+    wanted = [host(name if "://" in name else "https://" + name) for name in names]
+    unknown = [name for name, site in zip(names, wanted) if site not in ALL_WEBSITES]
     if unknown:
-        choices = ", ".join(website["name"] for website in ALL_WEBSITES)
-        return [f"no website called {', '.join(unknown)} in websites.toml (there are: {choices})"]
-    chosen = [known[name.lower().removeprefix("www.")] for name in names]
-    WEBSITES = [website for website in ALL_WEBSITES if website in chosen]
+        return [f"no website called {', '.join(unknown)} in websites.toml (there are: {', '.join(ALL_WEBSITES)})"]
+    WEBSITES = [site for site in ALL_WEBSITES if site in wanted]
     return []
 
 
@@ -153,6 +151,13 @@ ALL_WEBSITES, _found = websites_from(_load_toml(WEBSITES_FILE))
 if _found:
     raise SystemExit(f"{WEBSITES_FILE} needs fixing:\n" + "\n".join(f"  - {p}" for p in _found))
 WEBSITES = list(ALL_WEBSITES) # the ones searched this run (job-finder --websites picks some)
+
+# 5. ------------------- listing_finder.py -------------------------------
+
+LISTINGS_PER_WEBSITE = 3 # listing pages Claude may pick on one website
+LINK_PAGES_PER_ROUND = 2 # pages it may ask to read next for better listings
+LINK_ROUNDS = 3 # times it may do so
+LINKS_TIMEOUT = 2 * 60 # seconds for reading one page's links
 
 # 2. ------------------- preselection.py ---------------------------------
 

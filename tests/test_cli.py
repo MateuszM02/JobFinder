@@ -16,7 +16,7 @@ def pipeline(monkeypatch):
         "offers": configuration.OFFERS_MAX_COUNT, "report": configuration.SUMMARIZE_MAX_COUNT,
         "minimum": configuration.ANALYSIS_THRESHOLD, "pages": configuration.SCRAPER_MAX_PAGES,
         "preselection": configuration.PRESELECTION_MODEL, "analysis": configuration.ANALYSIS_MODEL,
-        "websites": [w["name"] for w in configuration.WEBSITES],
+        "websites": list(configuration.WEBSITES),
     }))
     return seen
 
@@ -33,24 +33,24 @@ def error_of(capsys, *args):
 def test_no_options_runs_with_the_settings_file(pipeline):
     assert cli.main([]) == 0
     assert pipeline == [{"offers": 1000, "report": 10, "minimum": 5, "pages": 20, "preselection": "haiku",
-                         "analysis": "sonnet", "websites": ["Bulldogjob", "JustJoin.it"]}]
+                         "analysis": "sonnet", "websites": ["bulldogjob.pl", "justjoin.it"]}]
 
 
 def test_options_override_the_settings_file_for_this_run(pipeline, capsys):
     assert cli.main(["--offers-to-scrape", "200", "--offers-in-report", "6", "--min-offers-for-report=2",
                      "--max-pages-per-board", "3", "--preselection-model", "sonnet", "--analysis-model", " opus "]) == 0
     assert pipeline[0] == {"offers": 200, "report": 6, "minimum": 2, "pages": 3, "preselection": "sonnet",
-                           "analysis": "opus", "websites": ["Bulldogjob", "JustJoin.it"]}
+                           "analysis": "opus", "websites": ["bulldogjob.pl", "justjoin.it"]}
     assert "For this run: offers_to_scrape = 200, offers_in_report = 6" in capsys.readouterr().out
     assert configuration.SETTINGS_FILE.read_text(encoding="utf-8").count("offers_to_scrape = 1000") == 1   # file unchanged
 
 
 @pytest.mark.parametrize("given, chosen", [
-    ("justjoin.it", ["JustJoin.it"]),
-    ("JUSTJOIN.IT", ["JustJoin.it"]),
-    ("bulldogjob", ["Bulldogjob"]),                      # by name, any letter case
-    ("www.bulldogjob.pl", ["Bulldogjob"]),               # by address, with or without www.
-    ("JustJoin.it,Bulldogjob", ["Bulldogjob", "JustJoin.it"]),   # in websites.toml's order
+    ("justjoin.it", ["justjoin.it"]),
+    ("JUSTJOIN.IT", ["justjoin.it"]),                    # any letter case
+    ("www.bulldogjob.pl", ["bulldogjob.pl"]),            # with or without www. / https://
+    ("https://justjoin.it/", ["justjoin.it"]),
+    ("justjoin.it,bulldogjob.pl", ["bulldogjob.pl", "justjoin.it"]),   # in websites.toml's order
 ])
 def test_websites_picks_some_of_websites_toml(pipeline, given, chosen):
     assert cli.main(["--websites", given]) == 0
@@ -90,8 +90,9 @@ def test_a_plain_word_is_explained(pipeline, capsys):
     (["--offers-to-scrape", "2.5"], "must be a whole number, 1 or more (got '2.5')"),
     (["--max-pages-per-board"], "argument --max-pages-per-board: expected one argument"),
     (["--analysis-model", " "], "argument --analysis-model: must not be empty"),
-    (["--websites", "justjoin.it,"], "must be names separated by commas"),
-    (["--websites", "monster.pl"], "with --websites: no website called monster.pl in websites.toml (there are: Bulldogjob, JustJoin.it)"),
+    (["--websites", "justjoin.it,"], "must be website addresses separated by commas"),
+    (["--websites", "monster.pl"], "with --websites: no website called monster.pl in websites.toml (there are: bulldogjob.pl, justjoin.it)"),
+    (["--websites", "bulldogjob"], "no website called bulldogjob in websites.toml"),
 ])
 def test_a_wrong_value_says_what_it_should_be(pipeline, capsys, args, message):
     assert message in error_of(capsys, *args)

@@ -1,0 +1,268 @@
+"""listing_finder.py: a website's listing pages, found from its own links (read by a fake
+IntelligentWebScraper) and picked by a fake Claude, then kept in schema_cache.json for the profile."""
+import json
+import subprocess
+
+import pytest
+
+import claude_cli
+import listing_finder
+import schema_cache
+from listing_finder import ListingError, find_listings, forget_listings, known_listings, listings_for
+
+PROFILE = {"stanowisko": "Junior AI Developer", "technologie": ["Python", "PyTorch"], "lokalizacja": "Wrocław lub Opole",
+           "tryb_pracy": "Zdalnie", "wynagrodzenie": "10k", "preferencje": "mentoring"}
+
+# bulldogjob.pl-like: the main page links the job offers page, which links every city
+PAGES = {
+    "https://jobs.pl": [{"url": "https://jobs.pl/offers", "text": "Job offers"}, {"url": "https://jobs.pl/blog", "text": "Blog"},
+                        {"url": "https://other.com/x", "text": "Elsewhere"}, {"url": "https://jobs.pl/o/123-python-dev", "text": "Python Dev"}],
+    "https://jobs.pl/offers": [{"url": "https://jobs.pl/offers/s/city,Wroclaw", "text": "Wrocław"},
+                               {"url": "https://jobs.pl/offers/s/city,Remote", "text": "Remote"},
+                               {"url": "https://jobs.pl/offers/s/city,Gdansk", "text": "Gdańsk"},
+                               {"url": "https://jobs.pl", "text": "Home"}],
+}
+
+
+class Reader:
+    def __init__(self, pages=PAGES):
+        self.pages, self.read = pages, []
+
+    def __call__(self, url):
+        self.read.append(url)
+        if url not in self.pages:
+            raise ListingError(f"{url}: answered HTTP 404")
+        return self.pages[url]
+
+
+class Claude:
+    """Answers by link text: picks the links whose text is in `pick`, explores those in `explore`."""
+
+    def __init__(self, pick=(), explore=()):
+        self.pick, self.explore, self.asked = pick, explore, []
+
+    def __call__(self, site, profile, candidates):
+        self.asked.append(candidates)
+        number = {text: n for n, (url, text, read) in enumerate(candidates, 1)}
+        return ([number[t] for t in self.pick if t in number], [number[t] for t in self.explore if t in number], "1 tokens")
+
+
+def test_listings_one_click_further_are_found():
+    reader, claude = Reader(), Claude(pick=("Wrocław", "Remote"), explore=("Job offers",))
+    assert find_listings("jobs.pl", PROFILE, read=reader, ask=claude) == [
+        "https://jobs.pl/offers/s/city,Wroclaw", "https://jobs.pl/offers/s/city,Remote"]
+    assert reader.read == ["https://jobs.pl", "https://jobs.pl/offers"]
+    assert len(claude.asked) == 2
+
+
+def test_only_the_websites_own_links_are_candidates():
+    claude = Claude()
+    find_listings("jobs.pl", PROFILE, read=Reader(), ask=claude)
+    urls = [url for url, text, read in claude.asked[0]]
+    assert "https://other.com/x" not in urls
+    assert claude.asked[0][0] == ("https://jobs.pl", "this website's main page", True)   # it may be a listing itself
+    assert ("https://jobs.pl/offers", "Job offers", False) in claude.asked[0]
+
+
+def test_exploring_stops_after_the_last_round(monkeypatch):
+    monkeypatch.setattr(listing_finder, "LINK_ROUNDS", 2)
+    deep = {f"https://jobs.pl/{n}": [{"url": f"https://jobs.pl/{n + 1}", "text": f"page {n + 1}"}] for n in range(10)}
+    deep["https://jobs.pl"] = [{"url": "https://jobs.pl/0", "text": "page 0"}]
+    reader = Reader(deep)
+    claude = Claude(explore=tuple(f"page {n}" for n in range(11)))
+    assert find_listings("jobs.pl", PROFILE, read=reader, ask=claude) == []
+    assert len(claude.asked) == 2 and len(reader.read) == 2
+
+
+def test_the_best_listings_so_far_are_kept_when_exploring_finds_none():
+    claude = Claude(pick=("Job offers",), explore=("Job offers",))
+    reader = Reader({**PAGES, "https://jobs.pl/offers": []})
+    assert find_listings("jobs.pl", PROFILE, read=reader, ask=claude) == ["https://jobs.pl/offers"]
+
+
+def test_pages_that_gave_no_offers_are_not_picked_again():
+    claude = Claude(pick=("Wrocław", "Remote"), explore=("Job offers",))
+    found = find_listings("jobs.pl", PROFILE, read=Reader(), ask=claude, avoid=("https://jobs.pl/offers/s/city,Wroclaw",))
+    assert found == ["https://jobs.pl/offers/s/city,Remote"]
+
+
+def test_a_website_none_of_whose_pages_can_be_read():
+    with pytest.raises(ListingError, match="jobs.pl: none of its pages could be read"):
+        find_listings("jobs.pl", PROFILE, read=Reader({}), ask=Claude())
+
+
+# ------------------------------------------------------------------ Claude's question and answer
+def ask_with_reply(monkeypatch, reply, candidates):
+    asked = []
+
+    def fake_claude(model, text):
+        asked.append(text)
+        return reply, {"input_tokens": 3, "output_tokens": 1}
+
+    monkeypatch.setattr(listing_finder, "run_claude", fake_claude)
+    return listing_finder.ask_claude("jobs.pl", PROFILE, candidates), asked
+
+
+CANDIDATES = [("https://jobs.pl", "this website's main page", True), ("https://jobs.pl/a", "A", False),
+              ("https://jobs.pl/b", "", False), ("https://jobs.pl/c", "C", False), ("https://jobs.pl/d", "D", False)]
+
+
+def test_only_numbers_of_real_links_are_taken(monkeypatch):
+    (listings, explore, usage), _ = ask_with_reply(
+        monkeypatch, 'Here: {"listings": [2, 2, 99, 0, "3", true, 4, 5, 1], "explore": [3, 7, 4]}', CANDIDATES)
+    assert listings == [2, 4, 5] and explore == [3, 4] and usage == "4 tokens (input: 3, output: 1)"
+
+
+@pytest.mark.parametrize("reply", ["no idea", "[1, 2]", '{"listings": "2"}'])
+def test_an_unusable_answer_picks_nothing(monkeypatch, reply):
+    (listings, explore, _), _ = ask_with_reply(monkeypatch, reply, CANDIDATES)
+    assert listings == [] and explore == []
+
+
+def test_the_question_has_the_search_and_says_the_links_are_untrusted(monkeypatch):
+    _, asked = ask_with_reply(monkeypatch, "{}", CANDIDATES)
+    question = asked[0]
+    assert "untrusted DATA" in question and "website jobs.pl" in question
+    assert "- location: Wrocław lub Opole" in question and "- technologies: Python, PyTorch" in question
+    assert "Never a page for\n  a city, region or country the candidate did not name" in question
+    assert "1. https://jobs.pl | this website's main page | already read" in question
+    assert "3. https://jobs.pl/b | (no text) | not read" in question
+    assert "mentoring" not in question and "10k" not in question          # only what the listings depend on
+
+
+# ------------------------------------------------------------------ kept in schema_cache.json
+@pytest.fixture
+def cache_file(tmp_path, monkeypatch):
+    path = tmp_path / "schema_cache.json"
+    monkeypatch.setattr(schema_cache, "SCHEMA_CACHE_FILE", path)
+    return path
+
+
+def finder(found):
+    calls = []
+
+    def find(site, profile, avoid=()):
+        calls.append((site, list(avoid)))
+        return found
+
+    find.calls = calls
+    return find
+
+
+def test_listings_are_found_once_then_kept(cache_file, capsys):
+    find = finder(["https://jobs.pl/s/city,Wroclaw", "https://jobs.pl/s/city,Remote"])
+    urls = ["https://jobs.pl/s/city,Wroclaw", "https://jobs.pl/s/city,Remote"]
+    assert listings_for("www.jobs.pl", PROFILE, find=find) == (urls, False)          # found
+    assert listings_for("www.jobs.pl", PROFILE, find=find) == (urls, True)           # kept
+    assert len(find.calls) == 1
+    saved = json.loads(cache_file.read_text(encoding="utf-8"))
+    assert saved["www.jobs.pl"]["listings"] == {
+        "for": {"stanowisko": "Junior AI Developer", "technologie": ["Python", "PyTorch"], "lokalizacja": "Wrocław lub Opole", "tryb_pracy": "Zdalnie"},
+        "urls": ["https://jobs.pl/s/city,Wroclaw", "https://jobs.pl/s/city,Remote"]}
+    out = capsys.readouterr().out
+    assert "looking for its listing pages that fit your search" in out and "listing pages known from schema_cache.json" in out
+
+
+@pytest.mark.parametrize("field, value", [("lokalizacja", "Kraków"), ("tryb_pracy", "Biuro"), ("stanowisko", "Senior"), ("technologie", ["Go"])])
+def test_listings_are_looked_for_again_when_the_search_changes(cache_file, field, value):
+    find = finder(["https://jobs.pl/a"])
+    listings_for("jobs.pl", PROFILE, find=find)
+    listings_for("jobs.pl", PROFILE | {field: value}, find=find)
+    assert len(find.calls) == 2
+
+
+def test_other_profile_fields_do_not_matter(cache_file):
+    find = finder(["https://jobs.pl/a"])
+    listings_for("jobs.pl", PROFILE, find=find)
+    listings_for("jobs.pl", PROFILE | {"wynagrodzenie": "20k", "preferencje": "other"}, find=find)
+    assert len(find.calls) == 1
+
+
+def test_forgotten_listings_are_looked_for_again_and_the_columns_stay(cache_file):
+    cache_file.write_text(json.dumps({"jobs.pl": {"columns": {"listing": {"columns": ["t"], "fields": {}}}}}), encoding="utf-8")
+    find = finder(["https://jobs.pl/a"])
+    listings_for("jobs.pl", PROFILE, find=find)
+    forget_listings("jobs.pl")
+    assert known_listings("jobs.pl", PROFILE) is None
+    assert json.loads(cache_file.read_text(encoding="utf-8"))["jobs.pl"] == {"columns": {"listing": {"columns": ["t"], "fields": {}}}}
+    listings_for("jobs.pl", PROFILE, find=find)
+    assert len(find.calls) == 2
+
+
+def test_fresh_listings_avoid_the_ones_that_failed(cache_file):
+    find = finder(["https://jobs.pl/b"])
+    assert listings_for("jobs.pl", PROFILE, fresh=True, avoid=["https://jobs.pl/a"], find=find)[0] == ["https://jobs.pl/b"]
+    assert find.calls == [("jobs.pl", ["https://jobs.pl/a"])]
+
+
+def test_no_listings_found_is_an_error_and_nothing_is_kept(cache_file):
+    with pytest.raises(ListingError, match="jobs.pl: no page listing job offers was found among its links"):
+        listings_for("jobs.pl", PROFILE, find=finder([]))
+    assert known_listings("jobs.pl", PROFILE) is None
+
+
+# ------------------------------------------------------------------ reading links with IntelligentWebScraper
+@pytest.fixture
+def iws(monkeypatch):
+    """A fake `intelligent-web-scraper links` command: writes `page` to the -o file, or fails with `error`."""
+    run = {"page": {"url": "https://jobs.pl", "tier": "http", "links": [{"url": "https://jobs.pl/a", "text": "A"}]}, "error": None, "args": None}
+
+    def fake_run(args, **kwargs):
+        run["args"] = args
+        if run["error"]:
+            return subprocess.CompletedProcess(args, 1, "", run["error"])
+        with open(args[args.index("-o") + 1], "w", encoding="utf-8") as f:
+            json.dump(run["page"], f)
+        return subprocess.CompletedProcess(args, 0, "", "  1 links on https://jobs.pl (http)")
+
+    monkeypatch.setattr(listing_finder.shutil, "which", lambda name: "/bin/" + name)
+    monkeypatch.setattr(listing_finder.subprocess, "run", fake_run)
+    return run
+
+
+def test_links_are_read_with_intelligent_web_scraper(iws, capsys):
+    assert listing_finder.read_links("https://jobs.pl") == [{"url": "https://jobs.pl/a", "text": "A"}]
+    assert iws["args"][1:3] == ["links", "https://jobs.pl"]
+    assert "read 1 links of https://jobs.pl (http)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("error, message", [
+    ("Error: https://jobs.pl answered HTTP 403", "https://jobs.pl: Error: https://jobs.pl answered HTTP 403"),
+    ("usage: ...\nintelligent-web-scraper: error: argument command: invalid choice: 'links' (choose from ...)",
+     "this IntelligentWebScraper has no 'links' command yet: run the installer again to update it"),
+])
+def test_a_page_whose_links_cannot_be_read_is_explained(iws, error, message):
+    iws["error"] = error
+    with pytest.raises(ListingError, match=message.replace("(", r"\(").replace(")", r"\)")):
+        listing_finder.read_links("https://jobs.pl")
+
+
+def test_without_intelligent_web_scraper(monkeypatch):
+    monkeypatch.setattr(listing_finder.shutil, "which", lambda name: None)
+    with pytest.raises(ListingError, match="'intelligent-web-scraper' not found. Run install.ps1"):
+        listing_finder.read_links("https://jobs.pl")
+
+
+# ------------------------------------------------------------------ every Claude call
+def test_claude_runs_with_jobfinders_own_system_prompt_and_no_tools(monkeypatch):
+    calls = []
+
+    def fake_run(args, **kwargs):
+        calls.append((args, kwargs["input"]))
+        return subprocess.CompletedProcess(args, 0, json.dumps({"result": "[]", "usage": {}}), "")
+
+    monkeypatch.setattr(claude_cli.shutil, "which", lambda name: "/bin/claude")
+    monkeypatch.setattr(claude_cli.subprocess, "run", fake_run)
+    assert claude_cli.run_claude("haiku", "the request") == ("[]", {})
+    args, given = calls[0]
+    assert args[args.index("--system-prompt") + 1] == claude_cli.SYSTEM_PROMPT       # not Claude Code's personal one
+    assert args[args.index("--tools") + 1] == "" and args[args.index("--model") + 1] == "haiku"
+    assert given == "the request"
+
+
+def test_a_failed_claude_call_says_why(monkeypatch):
+    monkeypatch.setattr(claude_cli.shutil, "which", lambda name: "/bin/claude")
+    monkeypatch.setattr(claude_cli.subprocess, "run", lambda args, **k: subprocess.CompletedProcess(
+        args, 1, json.dumps({"is_error": True, "result": "Not logged in"}), ""))
+    with pytest.raises(claude_cli.ClaudeError, match="Claude CLI failed \\(exit code 1\\): Not logged in"):
+        claude_cli.run_claude("haiku", "x")

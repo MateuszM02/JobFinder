@@ -1,21 +1,10 @@
-# The job boards JobFinder searches. IntelligentWebScraper works out by itself how to read a listing
-# page, and JobFinder learns once which of its columns is the title, company, salary... (it keeps that
-# in YourData/schema_cache.json), so any job board can be added here without writing code.
+# The job boards JobFinder searches: just their addresses. Add any other job board the same way.
 #
-# Each [[website]] has:
-#   name      how the log calls it (optional; the address is used otherwise)
-#   listings  addresses of listing pages with your filters: set the filters on the website, then copy
-#             the address from the browser. They are scraped in this order until this website's share
-#             of offers_to_scrape (settings.toml) is reached.
-# offers_to_scrape is shared evenly between the websites.
+# Everything else is found automatically and kept in YourData/schema_cache.json:
+#   - which pages of the website list the offers that fit your profile (your city, remote work,
+#     your field): read from the website's own links, picked by Claude; found again when your
+#     location, work mode, role or technologies change;
+#   - which column of those pages is the title, company, salary...
+# offers_to_scrape (settings.toml) is shared evenly between the websites.
 
-[[website]]
-name = "Bulldogjob"
-listings = ["https://bulldogjob.pl/companies/jobs/s/city,Wrocław,Remote"]
-
-[[website]]
-name = "JustJoin.it"
-listings = [
-    "https://justjoin.it/job-offers/wroclaw",
-    "https://justjoin.it/job-offers/remote",
-]
+websites = ["bulldogjob.pl", "justjoin.it"]

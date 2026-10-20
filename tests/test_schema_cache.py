@@ -48,7 +48,7 @@ def test_the_cache_is_keyed_by_the_bare_website_address(cache_file):
                   ask=FakeClaude({"listing": LISTING_FIELDS}))
     saved = json.loads(cache_file.read_text(encoding="utf-8"))
     assert list(saved) == ["justjoin.it"]
-    assert saved["justjoin.it"]["listing"] == {"columns": ["title", "company", "salary", "salary_unit"], "fields": LISTING_FIELDS}
+    assert saved["justjoin.it"]["columns"]["listing"] == {"columns": ["title", "company", "salary", "salary_unit"], "fields": LISTING_FIELDS}
 
 
 def test_new_columns_of_a_listing_are_learned_and_added(cache_file):
@@ -84,7 +84,7 @@ def test_websites_and_page_kinds_are_kept_apart(cache_file):
     field_columns("https://bulldogjob.pl/c", "listing", LISTING, ask=claude)
     assert len(claude.calls) == 3
     saved = json.loads(cache_file.read_text(encoding="utf-8"))
-    assert sorted(saved) == ["bulldogjob.pl", "justjoin.it"] and sorted(saved["justjoin.it"]) == ["listing", "offer"]
+    assert sorted(saved) == ["bulldogjob.pl", "justjoin.it"] and sorted(saved["justjoin.it"]["columns"]) == ["listing", "offer"]
 
 
 def test_an_unreadable_cache_is_learned_again(cache_file, capsys):

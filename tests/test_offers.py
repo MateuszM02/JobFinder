@@ -68,36 +68,57 @@ def offers(prefix, count):
     return [{"link": f"https://{prefix}/{n}"} for n in range(count)]
 
 
-def test_offers_are_shared_evenly_and_taken_in_turns(monkeypatch):
+PROFILE = {"stanowisko": "Dev", "technologie": ["Python"], "lokalizacja": "Wrocław", "tryb_pracy": "Zdalnie"}
+
+
+def test_offers_are_shared_evenly_and_taken_in_turns():
     configuration.OFFERS_MAX_COUNT = 9
     asked = []
 
-    def fetch(website, max_records):
-        asked.append((website["name"], max_records))
-        return offers(website["name"], 3)
+    def fetch(site, max_records, profile):
+        asked.append((site, max_records, profile["lokalizacja"]))
+        return offers(site, 3)
 
-    result = fetch_jobs(fetch)
-    assert asked == [("Bulldogjob", 4), ("JustJoin.it", 4)]
-    assert [o["link"] for o in result] == ["https://Bulldogjob/0", "https://JustJoin.it/0", "https://Bulldogjob/1",
-                                           "https://JustJoin.it/1", "https://Bulldogjob/2", "https://JustJoin.it/2"]
+    result = fetch_jobs(PROFILE, fetch)
+    assert asked == [("bulldogjob.pl", 4, "Wrocław"), ("justjoin.it", 4, "Wrocław")]
+    assert [o["link"] for o in result] == ["https://bulldogjob.pl/0", "https://justjoin.it/0", "https://bulldogjob.pl/1",
+                                           "https://justjoin.it/1", "https://bulldogjob.pl/2", "https://justjoin.it/2"]
 
 
 def test_the_same_offer_on_two_websites_is_kept_once(capsys):
-    def fetch(website, max_records):
-        return [{"link": "https://same/1"}, {"link": f"https://{website['name']}/2"}]
+    def fetch(site, max_records, profile):
+        return [{"link": "https://same/1"}, {"link": f"https://{site}/2"}]
 
-    assert len(fetch_jobs(fetch)) == 3
+    assert len(fetch_jobs(PROFILE, fetch)) == 3
     assert "Offers from all websites: 3 (1 duplicates dropped)" in capsys.readouterr().out
 
 
-def test_a_website_gets_at_least_one_offer(monkeypatch):
+def test_a_website_gets_at_least_one_offer():
     configuration.OFFERS_MAX_COUNT = 1
     asked = []
-    fetch_jobs(lambda website, n: asked.append(n) or [])
+    fetch_jobs(PROFILE, lambda site, n, profile: asked.append(n) or [])
     assert asked == [1, 1]
 
 
-def test_listings_of_a_website_are_read_in_order_until_there_are_enough(monkeypatch):
+class Listings:
+    """Stands in for listing_finder.listings_for: the known pages first, then those found again."""
+
+    def __init__(self, known, found_again=(), cached=True):
+        self.known, self.found_again, self.cached, self.calls = known, list(found_again), cached, []
+
+    def __call__(self, site, profile, fresh=False, avoid=()):
+        self.calls.append({"fresh": fresh, "avoid": list(avoid)})
+        return (self.found_again, False) if fresh else (self.known, self.cached)
+
+
+@pytest.fixture
+def forgotten(monkeypatch):
+    sites = []
+    monkeypatch.setattr(web_scrapper, "forget_listings", sites.append)
+    return sites
+
+
+def test_listings_of_a_website_are_read_in_order_until_there_are_enough(monkeypatch, forgotten):
     read = []
 
     def scrape_offers(url, max_records):
@@ -105,20 +126,44 @@ def test_listings_of_a_website_are_read_in_order_until_there_are_enough(monkeypa
         return offers(url, 3)
 
     monkeypatch.setattr(web_scrapper, "scrape_offers", scrape_offers)
-    website = {"name": "Jobs", "listings": ["a.pl", "b.pl", "c.pl"]}
-    assert len(fetch_website(website, 5)) == 6
+    assert len(fetch_website("jobs.pl", 5, PROFILE, Listings(["a.pl", "b.pl", "c.pl"]))) == 6
     assert read == [("a.pl", 5), ("b.pl", 2)]                 # c.pl not needed
+    assert forgotten == []
 
 
-def test_a_listing_that_fails_does_not_stop_the_others(monkeypatch, capsys):
+def test_a_listing_that_fails_does_not_stop_the_others(monkeypatch, capsys, forgotten):
     def scrape_offers(url, max_records):
         if url == "a.pl":
             raise web_scrapper.ScraperError("a.pl: 403 Forbidden")
         return offers(url, 2)
 
     monkeypatch.setattr(web_scrapper, "scrape_offers", scrape_offers)
-    assert len(fetch_website({"name": "Jobs", "listings": ["a.pl", "b.pl"]}, 10)) == 2
-    assert "Jobs: a.pl could not be scraped: a.pl: 403 Forbidden" in capsys.readouterr().out
+    assert len(fetch_website("jobs.pl", 10, PROFILE, Listings(["a.pl", "b.pl"]))) == 2
+    assert "jobs.pl: a.pl could not be scraped: a.pl: 403 Forbidden" in capsys.readouterr().out
+
+
+def test_known_listings_that_give_nothing_are_looked_for_again(monkeypatch, capsys, forgotten):
+    monkeypatch.setattr(web_scrapper, "scrape_offers", lambda url, n: offers(url, 2) if url == "new.pl" else [])
+    listings = Listings(["old.pl", "gone.pl"], found_again=["new.pl"])
+    assert len(fetch_website("jobs.pl", 10, PROFILE, listings)) == 2
+    assert listings.calls == [{"fresh": False, "avoid": []}, {"fresh": True, "avoid": ["old.pl", "gone.pl"]}]
+    assert "jobs.pl: its known listing pages gave no offers: looking for them again" in capsys.readouterr().out
+    assert forgotten == []
+
+
+def test_listings_that_give_nothing_are_forgotten_for_the_next_run(monkeypatch, forgotten):
+    monkeypatch.setattr(web_scrapper, "scrape_offers", lambda url, n: [])
+    listings = Listings(["a.pl"], cached=False)              # just found: not looked for again in this run
+    assert fetch_website("jobs.pl", 10, PROFILE, listings) == []
+    assert len(listings.calls) == 1 and forgotten == ["jobs.pl"]
+
+
+def test_a_website_whose_listings_cannot_be_found_gives_no_offers(capsys, forgotten):
+    def listings(site, profile, fresh=False, avoid=()):
+        raise web_scrapper.ListingError("jobs.pl: no page listing job offers was found among its links")
+
+    assert fetch_website("jobs.pl", 10, PROFILE, listings) == []
+    assert "no page listing job offers was found" in capsys.readouterr().out
 
 
 def test_scrape_offers_uses_the_websites_columns(monkeypatch):

@@ -55,7 +55,7 @@ def _count(text):
 def _names(text):
     names = [name.strip() for name in text.split(",")]
     if not all(names):
-        raise argparse.ArgumentTypeError(f'must be names separated by commas, e.g. "Bulldogjob,justjoin.it" (got {text!r})')
+        raise argparse.ArgumentTypeError(f'must be website addresses separated by commas, e.g. "bulldogjob.pl,justjoin.it" (got {text!r})')
     return names
 
 
@@ -76,8 +76,7 @@ def build_parser():
     )
     parser.add_argument("--version", action="version", version=f"job-finder {_version()}")
     parser.add_argument("--websites", type=_names, metavar="A,B",
-                        help="search only these websites of websites.toml, by name or address, comma-separated "
-                             '(e.g. "Bulldogjob" or "justjoin.it")')
+                        help='search only these websites of websites.toml, comma-separated (e.g. "justjoin.it")')
     kinds = {"count": (_count, "N"), "text": (_text, "MODEL")}
     for setting in SETTINGS_SPEC:
         convert, metavar = kinds[setting.kind]
@@ -111,7 +110,7 @@ def main(argv=None):
     if overrides or args["websites"]:
         chosen = [f"{s.name} = {args[s.name]}" for s in SETTINGS_SPEC if s.keys in overrides]
         if args["websites"]:
-            chosen.append("websites = " + ", ".join(w["name"] for w in configuration.WEBSITES))
+            chosen.append("websites = " + ", ".join(configuration.WEBSITES))
         print("[INFO] For this run: " + ", ".join(chosen))
 
     import main as job_finder  # noqa: PLC0415 - after the overrides, so every step sees them

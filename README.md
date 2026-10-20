@@ -9,10 +9,11 @@ empty; nothing is guessed.
 ## How it works
 
 1. **Read** your profile, search settings and websites from `YourData/`.
-2. **Scrape** the job boards in `YourData/websites.toml` (by default Bulldogjob and JustJoin.it, Wrocław
-   and remote offers) with [IntelligentWebScraper](https://github.com/MateuszM02/IntelligentWebScrapper):
-   by default up to 1000 offers. It reads any website by itself; which of its columns is the title,
-   company, salary... JobFinder learns once per website (see [New websites](#new-websites)).
+2. **Scrape** the job boards in `YourData/websites.toml` (by default bulldogjob.pl and justjoin.it) with
+   [IntelligentWebScraper](https://github.com/MateuszM02/IntelligentWebScrapper): by default up to 1000
+   offers. Only the websites' addresses are needed: which of their pages list the offers for your city,
+   remote work or field, and which column is the title, company, salary..., JobFinder finds once per
+   website and keeps (see [Websites](#websites)).
 3. **Preselect:** Claude (Haiku) reads all of them in batches of 200 and keeps the 10 closest to your profile.
 4. **Read** those 10 offers' own pages for their full descriptions.
 5. **Rank:** Claude (Sonnet) compares them with your profile, using the instructions in `jobFinderPrompt.md`.
@@ -68,7 +69,7 @@ it), so `git pull` never changes it.
    ```
 
 2. Check your search in `YourData/settings.toml` (see [Settings](#settings)) and the job boards in
-   `YourData/websites.toml` (see [New websites](#new-websites)).
+   `YourData/websites.toml` (see [Websites](#websites)).
 3. Run it, from any folder:
 
    ```sh
@@ -115,34 +116,51 @@ named, with what it should be.
 
 Technical settings (timeouts, how many things run at the same time, batch size) are in `src/configuration.py`.
 
-## New websites
+## Websites
 
-`YourData/websites.toml` lists the job boards to search. Each one has a name and the addresses of its
-listing pages: set your filters on the website, then copy the address from the browser. They are read in
-order until the website's share of `offers_to_scrape` is reached.
+`YourData/websites.toml` lists the job boards to search, by address only. Add any other one the same way:
 
 ```toml
-[[website]]
-name = "JustJoin.it"
-listings = ["https://justjoin.it/job-offers/wroclaw", "https://justjoin.it/job-offers/remote"]
-
-[[website]]
-name = "No Fluff Jobs"                     # any other job board: no code needed
-listings = ["https://nofluffjobs.com/pl/wroclaw"]
+websites = ["bulldogjob.pl", "justjoin.it", "nofluffjobs.com"]
 ```
 
-Websites name their columns differently (`title` or `position`, `company` or `company.name`). The first
-time a website shows columns JobFinder has not seen, Claude (the preselection model) matches them with
-the offer's fields, once:
+Everything else JobFinder finds by itself, once per website, and keeps in `YourData/schema_cache.json`
+under the website's address:
+
+**Its listing pages** (the pages that list offers), for your profile's role, technologies, location and
+work mode. IntelligentWebScraper reads the links of the website's main page
+(`intelligent-web-scraper links`), Claude (the preselection model) picks the listing pages that fit:
+your city's, remote offers if you accept remote work, otherwise your field's. When better ones are
+probably one click further, it reads those pages too (at most 3 rounds). It answers with the numbers of
+the links shown, so it can only choose addresses that really are on the website:
 
 ```
-[INFO] justjoin.it: 15 column(s) JobFinder has not seen on its listing pages (title, company, ...): Claude matches them with the offer's fields...
-[INFO] justjoin.it: learned in 6 s (...) and saved in schema_cache.json: stanowisko <- title, firma <- company, ...
+[INFO] bulldogjob.pl: looking for its listing pages that fit your search (once; kept in schema_cache.json)...
+[INFO]   read 72 links of https://bulldogjob.pl (http) in 1.60 s
+[INFO]   Claude picked 1 listing page(s) and 1 page(s) to read next from 67 links in 11 s (...)
+[INFO]   read 118 links of https://bulldogjob.pl/companies/jobs (http) in 1.53 s
+[INFO]   Claude picked 3 listing page(s) from 114 links in 9 s (...)
+[INFO] bulldogjob.pl: found in 24 s: https://bulldogjob.pl/companies/jobs/s/city,Wrocław, https://bulldogjob.pl/companies/jobs/s/city,Remote, https://bulldogjob.pl/companies/jobs/s/role,ai
 ```
 
-The answer is kept in `YourData/schema_cache.json`, under the website's address alone (`justjoin.it`),
-and reused by every later run (`justjoin.it: columns known from schema_cache.json`). Claude is asked
-again only when a website shows new columns. Delete the file to have every website learned again.
+They are read in this order until the website's share of `offers_to_scrape` is reached. They are looked
+for again when your role, technologies, location or work mode change, and when they stop giving offers.
+
+**Which column is what.** Websites name their columns differently (`title` or `position`, `company` or
+`company.name`). The first time a website shows columns JobFinder has not seen, Claude matches them
+with the offer's fields:
+
+```
+[INFO] justjoin.it: 14 column(s) JobFinder has not seen on its listing pages (title, company, ...): Claude matches them with the offer's fields...
+[INFO] justjoin.it: learned in 8 s (...) and saved in schema_cache.json: stanowisko <- title, firma <- company, ...
+```
+
+Later runs say `listing pages known from schema_cache.json` and `columns known from schema_cache.json`,
+and ask Claude nothing. Delete the file to have every website looked at again.
+
+Claude is called with JobFinder's own short system prompt instead of Claude Code's, so nothing about
+you or your computer beyond what JobFinder sends (your profile's search fields, the pages' links and
+columns) is part of these questions.
 
 ### Why there are several preselection lines
 
@@ -161,12 +179,13 @@ each keeping its best 10. The survivors go to a final round that picks the 10 fo
 
 | Path | What it is |
 |---|---|
-| `YourData/` | Your profile, settings, websites and the learned columns `schema_cache.json` (yours only, not in git) |
+| `YourData/` | Your profile, settings, websites, and what was learned about each website: `schema_cache.json` (yours only, not in git) |
 | `YourData.example/` | The starting point for `YourData/` |
 | `FoundJobs/` | The reports (not in git) |
 | `src/cli.py` | The `job-finder` command: its options and their checks |
 | `src/main.py` | Runs the steps above |
-| `src/WebScrappers/web_scrapper.py` | Runs IntelligentWebScraper on every website's listings and offer pages, and turns its rows into offers |
+| `src/WebScrappers/web_scrapper.py` | Runs IntelligentWebScraper on every website's listing pages and offer pages, and turns its rows into offers |
+| `src/listing_finder.py` | Finds a website's listing pages from its links (with Claude), kept in `schema_cache.json` |
 | `src/schema_cache.py` | Which column of each website is what: learned once with Claude, kept in `schema_cache.json` |
 | `src/preselection.py` | Step 3 |
 | `src/analyzer.py` | Step 5 |

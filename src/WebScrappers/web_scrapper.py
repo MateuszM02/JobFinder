@@ -1,6 +1,6 @@
-"""Scraping with IntelligentWebScraper (the intelligent-web-scraper command): the listings of every
-website in YourData/websites.toml, then the kept offers' own pages. No code per website: which column
-holds what is learned once per website (schema_cache.py)."""
+"""Scraping with IntelligentWebScraper (the intelligent-web-scraper command): the listing pages of every
+website in YourData/websites.toml, then the kept offers' own pages. No code per website: its listing
+pages (listing_finder.py) and which column holds what (schema_cache.py) are learned once and kept."""
 from concurrent.futures import ThreadPoolExecutor
 from itertools import chain, zip_longest
 import json
@@ -14,6 +14,7 @@ from urllib.parse import quote
 
 import configuration as config
 from configuration import DESCRIPTION_TIMEOUT, DESCRIPTION_WORKERS, SCRAPER_COMMAND, SCRAPER_TIMEOUT
+from listing_finder import ListingError, forget_listings, listings_for
 from schema_cache import all_values, field_columns, first_values
 from timing import Stopwatch
 
@@ -114,26 +115,51 @@ def scrape_offers(url, max_records):
     return to_offers(records, field_columns(url, "listing", records))
 
 
-def fetch_website(website, max_records):
-    """Up to max_records offers from one website: its listings in order until there are enough."""
-    print(f"[INFO] {website['name']}: scraping up to {max_records} offers from {len(website['listings'])} listing(s)...")
-    offers = []
-    for url in website["listings"]:
+def scrape_listings(site, urls, max_records):
+    """(offers, listing pages that gave none): the listings in order until there are enough offers."""
+    offers, failed = [], []
+    for url in urls:
         if len(offers) >= max_records:
             break
         try:
-            offers += scrape_offers(url, max_records - len(offers))
+            found = scrape_offers(url, max_records - len(offers))
         except Exception as e:
-            print(f"[WARNING] {website['name']}: {url} could not be scraped: {e}")
-    print(f"[INFO] {website['name']} offers: {len(offers)}")
+            print(f"[WARNING] {site}: {url} could not be scraped: {e}")
+            found = []
+        offers += found
+        if not found:
+            failed.append(url)
+    return offers, failed
+
+
+def fetch_website(site, max_records, profile, listings=listings_for):
+    """Up to max_records offers from one website of websites.toml: its listing pages (found once for
+    your profile and kept), in order until there are enough."""
+    print(f"[INFO] {site}: scraping up to {max_records} offers...")
+    try:
+        urls, cached = listings(site, profile)
+    except ListingError as e:
+        print(f"[WARNING] {e}")
+        return []
+    offers, failed = scrape_listings(site, urls, max_records)
+    if not offers and cached:
+        print(f"[WARNING] {site}: its known listing pages gave no offers: looking for them again")
+        try:
+            urls, _ = listings(site, profile, fresh=True, avoid=failed)
+            offers, _ = scrape_listings(site, urls, max_records)
+        except ListingError as e:
+            print(f"[WARNING] {e}")
+    if not offers:
+        forget_listings(site)            # the next run looks for them again
+    print(f"[INFO] {site} offers: {len(offers)}")
     return offers
 
 
-def fetch_jobs(fetch=fetch_website):
+def fetch_jobs(profile, fetch=fetch_website):
     """Offers from every website, shared evenly and taken in turns so no website crowds out the others."""
     websites = config.WEBSITES
     per_website = max(1, config.OFFERS_MAX_COUNT // len(websites))
-    results = [fetch(website, per_website) for website in websites]
+    results = [fetch(site, per_website, profile) for site in websites]
 
     offers, seen = [], set()
     for offer in chain.from_iterable(zip_longest(*results)):
