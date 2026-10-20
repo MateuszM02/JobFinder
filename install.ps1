@@ -46,13 +46,21 @@ if (-not (Test-Command git)) {
 
 Get-Scraper $scraperDir
 
-# Your profile and search settings: started from the example once, never overwritten afterwards.
+# Your profile, search settings and websites: started from the example once, never overwritten afterwards;
+# a file the example gained in a newer version (e.g. websites.toml) is added.
 $yourData = Join-Path $here "YourData"
 if (-not (Test-Path -LiteralPath $yourData)) {
     Copy-Item -LiteralPath (Join-Path $here "YourData.example") -Destination $yourData -Recurse
-    Write-Host "Created YourData\ from YourData.example\. Describe yourself in YourData\user_profile.toml and your search in YourData\settings.toml."
+    Write-Host "Created YourData\ from YourData.example\. Describe yourself in YourData\user_profile.toml, your search in YourData\settings.toml and the job boards in YourData\websites.toml."
 } else {
-    Write-Host "Keeping your YourData\ folder as it is."
+    foreach ($file in Get-ChildItem -LiteralPath (Join-Path $here "YourData.example") -File) {
+        $target = Join-Path $yourData $file.Name
+        if (-not (Test-Path -LiteralPath $target)) {
+            Copy-Item -LiteralPath $file.FullName -Destination $target
+            Write-Host "Added YourData\$($file.Name) (new in this version) from YourData.example\."
+        }
+    }
+    Write-Host "Keeping your YourData\ files as they are."
 }
 
 Write-Host ""

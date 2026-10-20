@@ -52,12 +52,20 @@ have git || {
 
 get_scraper "$scraper_dir"
 
-# Your profile and search settings: started from the example once, never overwritten afterwards.
+# Your profile, search settings and websites: started from the example once, never overwritten afterwards;
+# a file the example gained in a newer version (e.g. websites.toml) is added.
 if [ ! -e "$here/YourData" ]; then
   cp -R "$here/YourData.example" "$here/YourData"
-  echo "Created YourData/ from YourData.example/. Describe yourself in YourData/user_profile.toml and your search in YourData/settings.toml."
+  echo "Created YourData/ from YourData.example/. Describe yourself in YourData/user_profile.toml, your search in YourData/settings.toml and the job boards in YourData/websites.toml."
 else
-  echo "Keeping your YourData/ folder as it is."
+  for file in "$here/YourData.example"/*; do
+    name="$(basename "$file")"
+    if [ -f "$file" ] && [ ! -e "$here/YourData/$name" ]; then
+      cp "$file" "$here/YourData/$name"
+      echo "Added YourData/$name (new in this version) from YourData.example/."
+    fi
+  done
+  echo "Keeping your YourData/ files as they are."
 fi
 
 echo

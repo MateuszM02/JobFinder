@@ -1,4 +1,5 @@
-"""The job-finder command. Its options override YourData/settings.toml for one run; mistakes are
+"""The job-finder command. Its options override YourData/settings.toml (and --websites picks websites
+from YourData/websites.toml) for one run; mistakes are
 explained (with the closest option name when one is mistyped) instead of a Python traceback."""
 import argparse
 import difflib
@@ -12,11 +13,11 @@ EXAMPLES = """\
 examples:
   job-finder                                    use YourData/settings.toml as it is
   job-finder --offers-to-scrape 200             a quick run on fewer offers
-  job-finder --justjoin-listings krakow,remote --bulldogjob-cities "Kraków,Remote"
+  job-finder --websites justjoin.it                only one of the websites in websites.toml
   job-finder --analysis-model opus
 
-Your profile is in YourData/user_profile.toml, your settings in YourData/settings.toml,
-the reports are saved in FoundJobs/."""
+Your profile is in YourData/user_profile.toml, your settings in YourData/settings.toml, the job boards
+to search in YourData/websites.toml; the reports are saved in FoundJobs/."""
 
 
 def _version():
@@ -54,7 +55,7 @@ def _count(text):
 def _names(text):
     names = [name.strip() for name in text.split(",")]
     if not all(names):
-        raise argparse.ArgumentTypeError(f'must be names separated by commas, e.g. "Wrocław,Remote" (got {text!r})')
+        raise argparse.ArgumentTypeError(f'must be names separated by commas, e.g. "Bulldogjob,justjoin.it" (got {text!r})')
     return names
 
 
@@ -74,7 +75,10 @@ def build_parser():
         allow_abbrev=False,          # "--offers" must not quietly mean one of several options
     )
     parser.add_argument("--version", action="version", version=f"job-finder {_version()}")
-    kinds = {"count": (_count, "N"), "names": (_names, "A,B"), "text": (_text, "MODEL")}
+    parser.add_argument("--websites", type=_names, metavar="A,B",
+                        help="search only these websites of websites.toml, by name or address, comma-separated "
+                             '(e.g. "Bulldogjob" or "justjoin.it")')
+    kinds = {"count": (_count, "N"), "text": (_text, "MODEL")}
     for setting in SETTINGS_SPEC:
         convert, metavar = kinds[setting.kind]
         parser.add_argument(setting.option, type=convert, metavar=metavar, dest=setting.name,
@@ -102,8 +106,13 @@ def main(argv=None):
     if found := configuration.apply_overrides(overrides):
         given = ", ".join(s.option for s in SETTINGS_SPEC if s.keys in overrides)
         parser.error(f"with {given}: " + "; ".join(found))
-    if overrides:
-        print("[INFO] For this run: " + ", ".join(f"{s.name} = {args[s.name]}" for s in SETTINGS_SPEC if s.keys in overrides))
+    if args["websites"] and (found := configuration.select_websites(args["websites"])):
+        parser.error("with --websites: " + "; ".join(found))
+    if overrides or args["websites"]:
+        chosen = [f"{s.name} = {args[s.name]}" for s in SETTINGS_SPEC if s.keys in overrides]
+        if args["websites"]:
+            chosen.append("websites = " + ", ".join(w["name"] for w in configuration.WEBSITES))
+        print("[INFO] For this run: " + ", ".join(chosen))
 
     import main as job_finder  # noqa: PLC0415 - after the overrides, so every step sees them
 

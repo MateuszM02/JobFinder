@@ -1,9 +1,9 @@
 from concurrent.futures import ThreadPoolExecutor
 import json
-import time
 
 from claude_cli import describe_usage, extract_json, run_claude
 from configuration import PRESELECTION_BATCH, PRESELECTION_MODEL, PRESELECTION_WORKERS, SUMMARIZE_MAX_COUNT
+from timing import Stopwatch
 
 INSTRUCTIONS = """\
 You preselect job offers for a candidate. Below are the candidate's profile and a numbered list of offers.
@@ -20,7 +20,7 @@ OFFER_FIELDS = ("stanowisko", "firma", "technologie", "wynagrodzenie", "lokaliza
 
 def pick(offers, profile, label):
     """One Claude call: the best offers of this batch, best first. label names the batch in the log."""
-    start_time = time.perf_counter()
+    watch = Stopwatch()
     numbered = {i: {k: offer[k] for k in OFFER_FIELDS} for i, offer in enumerate(offers, 1)}
     stdin_text = "\n\n".join([
         INSTRUCTIONS.format(count=SUMMARIZE_MAX_COUNT),
@@ -28,7 +28,7 @@ def pick(offers, profile, label):
         "OFFERS:\n" + "\n".join(f"{i}. {json.dumps(o, ensure_ascii=False)}" for i, o in numbered.items()),
     ])
     reply, usage = run_claude(PRESELECTION_MODEL, stdin_text)
-    took = f"{time.perf_counter() - start_time:.0f} s, {describe_usage(usage)}"
+    took = f"{watch}, {describe_usage(usage)}"
 
     numbers = extract_json(reply)
     if not isinstance(numbers, list):
@@ -63,7 +63,7 @@ def preselect(offers, profile, round_number=1):
 
 def preselect_offers(offers, profile):
     print(f"[INFO] Preselecting the {SUMMARIZE_MAX_COUNT} offers closest to your profile with Claude ({PRESELECTION_MODEL})...")
-    start_time = time.perf_counter()
+    watch = Stopwatch()
     picked = preselect(offers, profile)
-    print(f"[INFO] Preselection kept {len(picked)}/{len(offers)} offers in {time.perf_counter() - start_time:.0f} s")
+    print(f"[INFO] Preselection kept {len(picked)}/{len(offers)} offers in {watch}")
     return picked

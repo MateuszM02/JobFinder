@@ -8,9 +8,11 @@ empty; nothing is guessed.
 
 ## How it works
 
-1. **Read** your profile and search settings from `YourData/`.
-2. **Scrape** Bulldogjob and JustJoin.it (by default Wrocław and remote offers) with
-   [IntelligentWebScraper](https://github.com/MateuszM02/IntelligentWebScrapper): by default up to 1000 offers.
+1. **Read** your profile, search settings and websites from `YourData/`.
+2. **Scrape** the job boards in `YourData/websites.toml` (by default Bulldogjob and JustJoin.it, Wrocław
+   and remote offers) with [IntelligentWebScraper](https://github.com/MateuszM02/IntelligentWebScrapper):
+   by default up to 1000 offers. It reads any website by itself; which of its columns is the title,
+   company, salary... JobFinder learns once per website (see [New websites](#new-websites)).
 3. **Preselect:** Claude (Haiku) reads all of them in batches of 200 and keeps the 10 closest to your profile.
 4. **Read** those 10 offers' own pages for their full descriptions.
 5. **Rank:** Claude (Sonnet) compares them with your profile, using the instructions in `jobFinderPrompt.md`.
@@ -65,7 +67,8 @@ it), so `git pull` never changes it.
    """
    ```
 
-2. Check your search in `YourData/settings.toml` (see [Settings](#settings)).
+2. Check your search in `YourData/settings.toml` (see [Settings](#settings)) and the job boards in
+   `YourData/websites.toml` (see [New websites](#new-websites)).
 3. Run it, from any folder:
 
    ```sh
@@ -74,9 +77,9 @@ it), so `git pull` never changes it.
 
 4. Open the newest report in `FoundJobs/` (also git-ignored).
 
-Every step is printed as it starts (`[STEP 2/6] Fetching offers from the job boards`), and every long
-task (scraping a job board, preselecting, reading descriptions, the analysis) says when it starts and
-how long it took.
+Every step is printed as it starts (`[STEP 2/6] Fetching offers from the websites`), and every long
+task (scraping a listing, preselecting, reading descriptions, the analysis) says when it starts and
+how long it took, always in seconds: `0.46 s` for what usually takes under 10 seconds, `65 s` otherwise.
 
 ## Settings
 
@@ -88,15 +91,13 @@ has a `job-finder` option that overrides it for one run, without changing the fi
 | `offers_to_scrape` | `--offers-to-scrape N` | `1000` | Offers scraped from all job boards together (shared evenly) |
 | `offers_in_report` | `--offers-in-report N` | `10` | Offers Claude keeps and describes in the report |
 | `min_offers_for_report` | `--min-offers-for-report N` | `5` | Fewer kept offers than this: no report |
-| `max_pages_per_board` | `--max-pages-per-board N` | `20` | Listing pages per job board (about 50 offers each) |
-| `bulldogjob.cities` | `--bulldogjob-cities A,B` | `["Wrocław", "Remote"]` | Bulldogjob's city filter (`"Remote"` = remote offers) |
-| `justjoin.listings` | `--justjoin-listings A,B` | `["wroclaw", "remote"]` | JustJoin.it listings (`justjoin.it/job-offers/<listing>`), in this order |
-| `claude.preselection_model` | `--preselection-model M` | `"haiku"` | Model that reads every offer |
+| `max_pages_per_board` | `--max-pages-per-board N` | `20` | Pages per listing address (about 50 offers each) |
+| `claude.preselection_model` | `--preselection-model M` | `"haiku"` | Model that reads every offer and learns new websites' columns |
 | `claude.analysis_model` | `--analysis-model M` | `"sonnet"` | Model that writes the report |
 
 ```sh
 job-finder --offers-to-scrape 200                    # a quick run on fewer offers
-job-finder --justjoin-listings krakow,remote --bulldogjob-cities "Kraków,Remote"
+job-finder --websites justjoin.it                    # only some of the websites in websites.toml
 job-finder --help                                    # every option
 ```
 
@@ -109,9 +110,39 @@ job-finder: error: argument --offers-to-scrape: must be a whole number, 1 or mor
 job-finder: error: with --min-offers-for-report: min_offers_for_report (12) can't be more than offers_in_report (10): no report would ever be written
 ```
 
-The same checks apply to `settings.toml` and `user_profile.toml`: a wrong value is named, with what it should be.
+The same checks apply to `settings.toml`, `websites.toml` and `user_profile.toml`: a wrong value is
+named, with what it should be.
 
 Technical settings (timeouts, how many things run at the same time, batch size) are in `src/configuration.py`.
+
+## New websites
+
+`YourData/websites.toml` lists the job boards to search. Each one has a name and the addresses of its
+listing pages: set your filters on the website, then copy the address from the browser. They are read in
+order until the website's share of `offers_to_scrape` is reached.
+
+```toml
+[[website]]
+name = "JustJoin.it"
+listings = ["https://justjoin.it/job-offers/wroclaw", "https://justjoin.it/job-offers/remote"]
+
+[[website]]
+name = "No Fluff Jobs"                     # any other job board: no code needed
+listings = ["https://nofluffjobs.com/pl/wroclaw"]
+```
+
+Websites name their columns differently (`title` or `position`, `company` or `company.name`). The first
+time a website shows columns JobFinder has not seen, Claude (the preselection model) matches them with
+the offer's fields, once:
+
+```
+[INFO] justjoin.it: 15 column(s) JobFinder has not seen on its listing pages (title, company, ...): Claude matches them with the offer's fields...
+[INFO] justjoin.it: learned in 6 s (...) and saved in schema_cache.json: stanowisko <- title, firma <- company, ...
+```
+
+The answer is kept in `YourData/schema_cache.json`, under the website's address alone (`justjoin.it`),
+and reused by every later run (`justjoin.it: columns known from schema_cache.json`). Claude is asked
+again only when a website shows new columns. Delete the file to have every website learned again.
 
 ### Why there are several preselection lines
 
@@ -130,20 +161,34 @@ each keeping its best 10. The survivors go to a final round that picks the 10 fo
 
 | Path | What it is |
 |---|---|
-| `YourData/` | Your profile and search settings (yours only, not in git) |
+| `YourData/` | Your profile, settings, websites and the learned columns `schema_cache.json` (yours only, not in git) |
 | `YourData.example/` | The starting point for `YourData/` |
 | `FoundJobs/` | The reports (not in git) |
 | `src/cli.py` | The `job-finder` command: its options and their checks |
 | `src/main.py` | Runs the steps above |
-| `src/WebScrappers/` | One file per job board; `web_scrapper.py` runs IntelligentWebScraper and turns its rows into offers |
+| `src/WebScrappers/web_scrapper.py` | Runs IntelligentWebScraper on every website's listings and offer pages, and turns its rows into offers |
+| `src/schema_cache.py` | Which column of each website is what: learned once with Claude, kept in `schema_cache.json` |
 | `src/preselection.py` | Step 3 |
 | `src/analyzer.py` | Step 5 |
 | `src/claude_cli.py` | Calls the Claude CLI |
 | `src/configuration.py` | Reads and checks `YourData/settings.toml`; technical settings |
 | `src/settings_spec.py` | The list of settings: their option, and what a valid value is |
+| `src/timing.py` | How long things took, in seconds |
+| `tests/` | Tests of everything that needs no Claude call or website (see [Develop](#develop)) |
 | `src/file_management.py` | Reads your profile, writes the report |
 | `jobFinderPrompt.md` | The ranking instructions (in Polish); `jobFinderPromptOG.md` is their first version |
 | `dependencies/` | IntelligentWebScraper, downloaded by the installer (not part of this repository) |
+
+## Develop
+
+```sh
+uv run --extra dev pytest
+```
+
+runs the tests in about 3 seconds: the command's options and every kind of mistake, the checks of
+the `YourData/` files, the learned columns, offers, preselection batches and the report. They never
+call Claude or open a website, and use a temporary copy of `YourData.example/` (your `YourData/` and
+`FoundJobs/` are not touched).
 
 ## Uninstall
 

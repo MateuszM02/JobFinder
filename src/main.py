@@ -1,8 +1,7 @@
 """The six steps of a JobFinder run. Start it with the `job-finder` command (cli.py), which applies its
 options to the settings first; the steps import their modules only when they run, so they see them."""
-import time
-
 import configuration as config
+from timing import Stopwatch
 
 STEPS = 6
 
@@ -17,15 +16,16 @@ def full_pipeline():
     from preselection import preselect_offers  # noqa: PLC0415
     from WebScrappers.web_scrapper import add_descriptions, fetch_jobs  # noqa: PLC0415
 
-    start_time = time.perf_counter()
+    watch = Stopwatch()
 
     # 1. Profil i ustawienia (najpierw, żeby błąd w nich nie czekał na pobranie ofert)
-    step(1, f"Reading your profile ({config.USER_PROFILE.parent.name}/{config.USER_PROFILE.name}) and settings ({config.SETTINGS_FILE.name})")
+    step(1, f"Reading your profile ({config.USER_PROFILE.parent.name}/{config.USER_PROFILE.name}), settings and websites")
     user_profile = load_user_profile()
     print(f"[INFO] Looking for: {user_profile['stanowisko']} ({user_profile['lokalizacja']}, {user_profile['tryb_pracy']})")
+    print(f"[INFO] Websites: {', '.join(website['name'] for website in config.WEBSITES)}")
 
     # 2. Pobranie ofert
-    step(2, "Fetching offers from the job boards")
+    step(2, "Fetching offers from the websites")
     offers = fetch_jobs()
     if not offers:
         raise RuntimeError("no offers could be fetched from any job board (see the messages above)")
@@ -50,7 +50,7 @@ def full_pipeline():
     step(6, "Saving the report")
     save_output(result)
 
-    print(f"\n[INFO] Done in {(time.perf_counter() - start_time) / 60:.1f} min")
+    print(f"\n[INFO] Done in {watch}")
 
 
 if __name__ == "__main__":

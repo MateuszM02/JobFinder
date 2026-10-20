@@ -1,3 +1,6 @@
+"""Scraping with IntelligentWebScraper (the intelligent-web-scraper command): the listings of every
+website in YourData/websites.toml, then the kept offers' own pages. No code per website: which column
+holds what is learned once per website (schema_cache.py)."""
 from concurrent.futures import ThreadPoolExecutor
 from itertools import chain, zip_longest
 import json
@@ -7,37 +10,27 @@ import re
 import shutil
 import subprocess
 import tempfile
-import time
+from urllib.parse import quote
 
-from configuration import (
-    DESCRIPTION_TIMEOUT, DESCRIPTION_WORKERS, OFFERS_MAX_COUNT,
-    SCRAPER_COMMAND, SCRAPER_MAX_PAGES, SCRAPER_TIMEOUT,
-)
-from WebScrappers.bulldogjob import fetch_bulldog_jobs
-from WebScrappers.just_join import fetch_justjoin_jobs
-
-# IntelligentWebScraper names the columns itself, per site (e.g. "company", "skills", "work_mode"),
-# so an offer is built from the columns whose names contain these words.
-OFFER_COLUMNS = {
-    "firma": ("company", "employer", "firma"),
-    "stanowisko": ("title", "position", "stanowisko"),
-    "technologie": ("skill", "tag", "technologie", "stack"),
-    "wynagrodzenie": ("salary", "wynagrodzenie"),
-    "lokalizacja": ("location", "city", "lokalizacja"),
-    "tryb_pracy": ("work_mode", "workplace", "remote", "tryb"),
-    "opis": ("description", "opis"),
-}
-NOT_TEXT_COLUMNS = ("url", "logo", "link", "typename")
+import configuration as config
+from configuration import DESCRIPTION_TIMEOUT, DESCRIPTION_WORKERS, SCRAPER_COMMAND, SCRAPER_TIMEOUT
+from schema_cache import all_values, field_columns, first_values
+from timing import Stopwatch
 
 
 class ScraperError(RuntimeError):
     pass
 
 
-def scrape(url, max_records, max_pages=None, timeout=SCRAPER_TIMEOUT, check_updates=True, announce=True):
+def web_address(url):
+    """The address as a browser sends it: "city,Wrocław" -> "city,Wroc%C5%82aw" (already encoded parts stay)."""
+    return quote(url, safe=":/?#[]@!$&'()*+,;=%")
+
+
+def scrape(url, max_records, max_pages=None, timeout=SCRAPER_TIMEOUT, check_updates=True, quick=False):
     """Run `intelligent-web-scraper scrape` and return its records (a list of dicts).
 
-    announce: say before it starts (for long scrapes; the result is always reported).
+    quick: one offer page (expected in seconds): no line before it starts, time with 2 decimals.
     """
     command = shutil.which(SCRAPER_COMMAND)
     if not command:
@@ -49,14 +42,14 @@ def scrape(url, max_records, max_pages=None, timeout=SCRAPER_TIMEOUT, check_upda
 
     with tempfile.TemporaryDirectory() as tmp:
         output = Path(tmp) / "records.json"
-        args = [command, "scrape", url, "--max-records", str(max_records), "--format", "json", "--output", str(output)]
+        args = [command, "scrape", web_address(url), "--max-records", str(max_records), "--format", "json", "--output", str(output)]
         if max_pages:
             args += ["--max-pages", str(max_pages)]
 
-        if announce:
+        if not quick:
             pages = f", at most {max_pages} pages" if max_pages else ""
             print(f"[INFO] {url}: scraping up to {max_records} records{pages} (can take a few minutes, gives up after {timeout // 60} min)...")
-        start_time = time.perf_counter()
+        watch = Stopwatch(quick)
         try:
             result = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace",
                                     env=env, timeout=timeout)
@@ -73,82 +66,74 @@ def scrape(url, max_records, max_pages=None, timeout=SCRAPER_TIMEOUT, check_upda
         records = json.loads(output.read_text(encoding="utf-8"))
 
     done = next((line for line in reversed(log) if line.startswith("Done:")), f"{len(records)} records")
-    print(f"[INFO] {url}: {done.rstrip('.')} in {time.perf_counter() - start_time:.0f} s")
+    print(f"[INFO] {url}: {done.rstrip('.')} in {watch}")
     return records
 
 
-def text_columns(record):
-    """(name, text) of the columns holding text; flags and numbers (showSalary: false, ...) are not text."""
-    return [
-        (name, value.strip())
-        for name, value in record.items()
-        if isinstance(value, str) and value.strip()
-        and not any(word in name.lower() for word in NOT_TEXT_COLUMNS)
-    ]
-
-
-def column_values(record, field):
-    words = OFFER_COLUMNS[field]
-    return [value for name, value in text_columns(record) if any(word in name.lower() for word in words)]
-
-
-def first_value(record, field):
-    return next(iter(column_values(record, field)), "")
-
-
-def work_mode(record):
-    """The work mode the board names, or "remote" when it flags the offer remote (remote: true)."""
-    flagged = any(value is True and name.lower().rsplit(".", 1)[-1] == "remote" for name, value in record.items())
-    return first_value(record, "tryb_pracy") or ("remote" if flagged else "")
-
-
-def to_offer(record, offer_url=None):
-    """Turn one IntelligentWebScraper record into JobFinder's offer, or None when it is not an offer.
+def to_offer(record, fields):
+    """One IntelligentWebScraper record as JobFinder's offer, using the website's columns (fields:
+    {field: [columns]}); None when it is not an offer (no link or no title).
 
     Only what the job board shows: a field it does not show stays empty, nothing is guessed.
-    offer_url (e.g. "https://site/jobs/{id}") gives the link of records that carry only the board's offer id.
     """
-    link = record.get("url") or (offer_url.format(id=record["id"]) if offer_url and record.get("id") else None)
-    stanowisko = first_value(record, "stanowisko")
+    link = record.get("url")
+    stanowisko = ", ".join(first_values(record, fields.get("stanowisko", [])))
     if not link or not stanowisko:
         return None
 
-    technologie = first_value(record, "technologie")
-
+    technologies = first_values(record, fields.get("technologie", []))
     return {
         "id": link,
-        "firma": first_value(record, "firma"),
+        "firma": ", ".join(first_values(record, fields.get("firma", []))),
         "stanowisko": stanowisko,
-        "technologie": [t.strip() for t in re.split(r"[|,]", technologie) if t.strip()],
-        "wynagrodzenie": " ".join(column_values(record, "wynagrodzenie")),
-        "lokalizacja": first_value(record, "lokalizacja"),
-        "tryb_pracy": work_mode(record),
+        "technologie": list(dict.fromkeys(t.strip() for value in technologies for t in re.split(r"[|,]", value) if t.strip())),
+        "wynagrodzenie": " ".join(all_values(record, fields.get("wynagrodzenie", []))),
+        "lokalizacja": ", ".join(first_values(record, fields.get("lokalizacja", []))),
+        "tryb_pracy": ", ".join(first_values(record, fields.get("tryb_pracy", []))),
         "link": link,
     }
 
 
-def to_offers(records, offer_url=None):
-    return [offer for offer in (to_offer(record, offer_url) for record in records) if offer]
+def to_offers(records, fields):
+    return [offer for offer in (to_offer(record, fields) for record in records) if offer]
 
 
-def description(record):
-    """The offer page's description, or else every other text it has (e.g. responsibilities, requirements)."""
-    text = first_value(record, "opis")
-    if text:
-        return text
-    known = OFFER_COLUMNS["stanowisko"] + OFFER_COLUMNS["firma"]
-    return "\n".join(
-        f"{name}: {value}"
-        for name, value in text_columns(record)
-        if not any(word in name.lower() for word in known)
-    )
+def description(record, columns):
+    """The offer's description: the text of its description column, or of each of them with its name."""
+    parts = [(column, ", ".join(values)) for column in columns if (values := all_values(record, [column]))]
+    if len(parts) == 1:
+        return parts[0][1]
+    return "\n".join(f"{column}: {text}" for column, text in parts)
 
 
-def fetch_jobs():
-    """Offers from every job board, taken in turns so no board crowds out the others."""
-    boards = [fetch_bulldog_jobs, fetch_justjoin_jobs]
-    per_board = OFFERS_MAX_COUNT // len(boards)
-    results = [fetch(scrape_offers, per_board) for fetch in boards]
+def scrape_offers(url, max_records):
+    """Offers from one listing address."""
+    records = scrape(url, max_records, max_pages=config.SCRAPER_MAX_PAGES)
+    if not records:
+        return []
+    return to_offers(records, field_columns(url, "listing", records))
+
+
+def fetch_website(website, max_records):
+    """Up to max_records offers from one website: its listings in order until there are enough."""
+    print(f"[INFO] {website['name']}: scraping up to {max_records} offers from {len(website['listings'])} listing(s)...")
+    offers = []
+    for url in website["listings"]:
+        if len(offers) >= max_records:
+            break
+        try:
+            offers += scrape_offers(url, max_records - len(offers))
+        except Exception as e:
+            print(f"[WARNING] {website['name']}: {url} could not be scraped: {e}")
+    print(f"[INFO] {website['name']} offers: {len(offers)}")
+    return offers
+
+
+def fetch_jobs(fetch=fetch_website):
+    """Offers from every website, shared evenly and taken in turns so no website crowds out the others."""
+    websites = config.WEBSITES
+    per_website = max(1, config.OFFERS_MAX_COUNT // len(websites))
+    results = [fetch(website, per_website) for website in websites]
 
     offers, seen = [], set()
     for offer in chain.from_iterable(zip_longest(*results)):
@@ -157,19 +142,18 @@ def fetch_jobs():
             offers.append(offer)
 
     found = sum(len(result) for result in results)
-    print(f"[INFO] Offers from all job boards: {len(offers)} ({found - len(offers)} duplicates dropped)")
+    print(f"[INFO] Offers from all websites: {len(offers)} ({found - len(offers)} duplicates dropped)")
     return offers
-
-
-def scrape_offers(url, max_records, offer_url=None):
-    """Offers from one job board listing (offer_url: see to_offer)."""
-    return to_offers(scrape(url, max_records, max_pages=SCRAPER_MAX_PAGES), offer_url)
 
 
 def fetch_description(offer):
     try:
-        records = scrape(offer["link"], 1, timeout=DESCRIPTION_TIMEOUT, check_updates=False, announce=False)
-        offer["opis"] = description(records[0]) if records else ""
+        records = scrape(offer["link"], 1, timeout=DESCRIPTION_TIMEOUT, check_updates=False, quick=True)
+        if records:
+            fields = field_columns(offer["link"], "offer", records, announce=False)
+            offer["opis"] = description(records[0], fields.get("opis", []))
+        else:
+            offer["opis"] = ""
     except Exception as e:
         print(f"[WARNING] No description for {offer['link']}: {e}")
         offer["opis"] = ""
@@ -178,9 +162,9 @@ def fetch_description(offer):
 
 def add_descriptions(offers):
     print(f"[INFO] Reading the full descriptions of {len(offers)} offers from their own pages ({DESCRIPTION_WORKERS} at a time)...")
-    start_time = time.perf_counter()
+    watch = Stopwatch(quick=True)
     with ThreadPoolExecutor(max_workers=DESCRIPTION_WORKERS) as pool:
         offers = list(pool.map(fetch_description, offers))
     found = sum(1 for offer in offers if offer["opis"])
-    print(f"[INFO] Descriptions found for {found}/{len(offers)} offers in {time.perf_counter() - start_time:.0f} s")
+    print(f"[INFO] Descriptions found for {found}/{len(offers)} offers in {watch}")
     return offers

@@ -20,3 +20,12 @@ job-finder = "cli:main"
 [tool.hatch.build.targets.wheel]
 only-include = ["src"]
 sources = ["src"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+# Tests: uv run --extra dev pytest   (no LLM calls, no websites; they use a copy of YourData.example/)
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "tests"]
+addopts = "-q -p no:cacheprovider"
