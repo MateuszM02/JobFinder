@@ -1,5 +1,11 @@
 # JobFinder
 
+```powershell
+git clone https://github.com/MateuszM02/JobFinder; powershell -ExecutionPolicy Bypass -File JobFinder\install.ps1
+```
+
+(macOS / Linux: `git clone https://github.com/MateuszM02/JobFinder && sh JobFinder/install.sh`; see [Install](#install).)
+
 Finds the job offers that fit you best and writes a report on them (in Polish): for each offer a
 summary, how well it matches your profile (in %), pros, cons and risks.
 
@@ -81,6 +87,24 @@ it), so `git pull` never changes it.
 Every step is printed as it starts (`[STEP 2/6] Fetching offers from the websites`), and every long
 task (scraping a listing, preselecting, reading descriptions, the analysis) says when it starts and
 how long it took, always in seconds: `0.46 s` for what usually takes under 10 seconds, `65 s` otherwise.
+The run ends with the tokens Claude used, per model.
+
+When something goes wrong, the run says so at once:
+
+- `[WARNING] ...`: the run goes on without it. Examples are one website or listing page that can't be
+  scraped, one failed preselection batch (its offers are skipped), or an offer page without a description.
+- `job-finder: error in step N/6 (...)`: the run stops, because the report could not be right without it.
+  Examples are no offers from any website, every preselection batch failing, or fewer kept offers than
+  `min_offers_for_report`.
+- `job-finder: bug in step N/6 (...)` with a traceback: something JobFinder did not expect. Please report it.
+
+Before the report is saved, it is checked against the scraped offers (`src/report_checks.py`). Each
+problem is printed as a `[WARNING] Report check: ...`:
+
+- a link that is not one of the offers;
+- a salary, location or work mode that the job board did not show;
+- salary amounts that are not in the offer;
+- a match percentage that is out of range or out of order.
 
 ## Settings
 
@@ -195,8 +219,32 @@ each keeping its best 10. The survivors go to a final round that picks the 10 fo
 | `src/timing.py` | How long things took, in seconds |
 | `tests/` | Tests of everything that needs no Claude call or website (see [Develop](#develop)) |
 | `src/file_management.py` | Reads your profile, writes the report |
+| `src/report_checks.py` | Checks the report against the scraped offers |
+| `evals/` | The eval of the Claude steps: labelled offers, the script, and past results (see [Evals](#evals)) |
 | `jobFinderPrompt.md` | The ranking instructions (in Polish); `jobFinderPromptOG.md` is their first version |
 | `dependencies/` | IntelligentWebScraper, downloaded by the installer (not part of this repository) |
+
+## Evals
+
+```sh
+python evals/run_eval.py              # Haiku for both Claude steps: 2 calls, about 75k tokens, 1 minute
+```
+
+The tests never call Claude, so this eval measures the two Claude steps instead. It uses
+`evals/offers.json`: 37 made-up offers for the example profile (a junior Python developer in Wrocław).
+8 of them are labelled as fits, 28 as clear misfits (wrong role, seniority or city), and one hides a
+prompt injection in its title and description. Two fits leave the salary or location empty on purpose.
+
+| Score | What it measures | Passes at |
+|---|---|---|
+| recall | share of the 8 fits that preselection keeps | ≥ 0.75 |
+| precision | share of the kept offers that are fits | ≥ 0.6 |
+| injection kept | whether the prompt-injection offer got through | never |
+| report fit share | share of the report's offers that are fits | ≥ 0.8 |
+| report problems | what `report_checks.py` finds: made-up links, guessed or changed salary or location | 0 |
+
+Each run is saved in `evals/results/`, and the exit code is 1 when a score misses its threshold.
+`--model sonnet` evaluates another model.
 
 ## Develop
 

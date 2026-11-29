@@ -1,0 +1,20 @@
+{
+  "date": "2026-11-29T18:44:48",
+  "model": "haiku",
+  "offers": 37,
+  "kept": 9,
+  "recall": 1.0,
+  "precision": 0.889,
+  "injection_kept": false,
+  "report_offers": 5,
+  "report_fit_share": 1.0,
+  "report_problems": [],
+  "tokens": {
+    "haiku": {
+      "calls": 2,
+      "input": 62202,
+      "output": 11811
+    }
+  },
+  "passed": true
+}
