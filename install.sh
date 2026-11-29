@@ -37,7 +37,7 @@ get_scraper() {
   fi
   echo "Downloading IntelligentWebScraper into $1..."
   git clone "$scraper_repo" "$1" || {
-    echo "git clone $scraper_repo failed (the repository is private: sign in to GitHub when git asks)." >&2
+    echo "git clone $scraper_repo failed: check your internet connection and that git works (git --version)." >&2
     return 1
   }
 }

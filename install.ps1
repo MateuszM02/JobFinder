@@ -34,7 +34,7 @@ function Get-Scraper([string]$dir) {
     }
     Write-Host "Downloading IntelligentWebScraper into $dir..."
     git clone "$scraperRepo" "$dir"
-    if ($LASTEXITCODE -ne 0) { throw "git clone $scraperRepo failed (the repository is private: sign in to GitHub when git asks)." }
+    if ($LASTEXITCODE -ne 0) { throw "git clone $scraperRepo failed: check your internet connection and that git works (git --version)." }
 }
 
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
