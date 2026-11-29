@@ -55,6 +55,25 @@ def test_a_second_round_of_batches_when_the_survivors_are_too_many(claude):
     assert len(claude.batches) == 21 + 2 + 1 and claude.batches[-1] == 20
 
 
+def test_a_failed_batch_is_skipped_with_a_warning_but_all_failing_stops(monkeypatch, capsys):
+    calls = []
+
+    def flaky(model, text):
+        calls.append(text)
+        if len(calls) == 2:
+            raise preselection.ClaudeError("Claude CLI gave no answer in 600 s")
+        return "[1, 2]", {}
+    monkeypatch.setattr(preselection, "run_claude", flaky)
+    kept = preselection.preselect_offers(offers(450), {})          # 3 batches, the 2nd fails, then a final round
+    assert len(kept) == 2 and "batch 2/3 failed, its 200 offers are skipped" in capsys.readouterr().out
+
+    def down(model, text):
+        raise preselection.ClaudeError("Claude CLI failed (exit code 1): not logged in")
+    monkeypatch.setattr(preselection, "run_claude", down)
+    with pytest.raises(preselection.ClaudeError, match="all 3 batches failed"):
+        preselection.preselect_offers(offers(450), {})
+
+
 @pytest.mark.parametrize("reply, kept", [
     ("[3, 1, 3, 999, 0, -1, \"2\"]", ["Job 2", "Job 0"]),    # repeats, numbers out of range and text are ignored
     ("Here you go: [2]", ["Job 1"]),

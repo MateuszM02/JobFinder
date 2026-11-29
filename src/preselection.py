@@ -1,7 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import json
 
-from claude_cli import describe_usage, extract_json, run_claude
+from claude_cli import ClaudeError, describe_usage, extract_json, run_claude
 from configuration import PRESELECTION_BATCH, PRESELECTION_MODEL, PRESELECTION_WORKERS, SUMMARIZE_MAX_COUNT
 from timing import Stopwatch
 
@@ -51,12 +51,20 @@ def preselect(offers, profile, round_number=1):
     batches = [offers[i:i + PRESELECTION_BATCH] for i in range(0, len(offers), PRESELECTION_BATCH)]
     print(f"[INFO] Preselection round {round_number}: {len(offers)} offers in {len(batches)} batches of up to "
           f"{PRESELECTION_BATCH}, each keeps its best {SUMMARIZE_MAX_COUNT} ({PRESELECTION_WORKERS} batches at a time)...")
+    def pick_or_skip(numbered):
+        """A failed batch costs only its offers: warn and go on, unless every batch fails (below)."""
+        label = f"round {round_number}, batch {numbered[0]}/{len(batches)}"
+        try:
+            return pick(numbered[1], profile, label)
+        except ClaudeError as e:
+            print(f"[WARNING] Preselection {label} failed, its {len(numbered[1])} offers are skipped: {e}")
+            return None
+
     with ThreadPoolExecutor(max_workers=PRESELECTION_WORKERS) as pool:
-        results = list(pool.map(
-            lambda numbered: pick(numbered[1], profile, f"round {round_number}, batch {numbered[0]}/{len(batches)}"),
-            enumerate(batches, 1),
-        ))
-    survivors = [offer for result in results for offer in result]
+        results = list(pool.map(pick_or_skip, enumerate(batches, 1)))
+    if all(result is None for result in results):
+        raise ClaudeError(f"preselection round {round_number}: all {len(batches)} batches failed (see the warnings above)")
+    survivors = [offer for result in results if result for offer in result]
     print(f"[INFO] Preselection round {round_number} done: {len(survivors)} offers go on to the next round")
     return preselect(survivors, profile, round_number + 1)
 

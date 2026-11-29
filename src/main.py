@@ -1,28 +1,39 @@
 """The six steps of a JobFinder run. Start it with the `job-finder` command (cli.py), which applies its
-options to the settings first; the steps import their modules only when they run, so they see them."""
+options to the settings first; the steps import their modules only when they run, so they see them.
+
+What goes wrong is printed as it happens: [WARNING] when the run can go on without it (one website,
+one batch, one offer page), an error that stops the run when the report could not be right without it."""
 import configuration as config
 from timing import Stopwatch
 
 STEPS = 6
+CURRENT = {"step": 0, "text": ""}  # the step running now, for the error message when something breaks
+_RUN = Stopwatch()
 
 
 def step(number, text):
-    print(f"\n[STEP {number}/{STEPS}] {text}")
+    CURRENT.update(step=number, text=text)
+    print(f"\n[STEP {number}/{STEPS}] {text} (at {_RUN})")
 
 
 def full_pipeline():
     from analyzer import analyze_offers  # noqa: PLC0415
+    from claude_cli import describe_totals  # noqa: PLC0415
     from file_management import load_user_profile, save_output  # noqa: PLC0415
     from preselection import preselect_offers  # noqa: PLC0415
+    from report_checks import check_report  # noqa: PLC0415
     from WebScrappers.web_scrapper import add_descriptions, fetch_jobs  # noqa: PLC0415
 
-    watch = Stopwatch()
+    global _RUN
+    _RUN = Stopwatch()
 
     # 1. Profil i ustawienia (najpierw, żeby błąd w nich nie czekał na pobranie ofert)
     step(1, f"Reading your profile ({config.USER_PROFILE.parent.name}/{config.USER_PROFILE.name}), settings and websites")
     user_profile = load_user_profile()
     print(f"[INFO] Looking for: {user_profile['stanowisko']} ({user_profile['lokalizacja']}, {user_profile['tryb_pracy']})")
     print(f"[INFO] Websites: {', '.join(config.WEBSITES)}")
+    print(f"[INFO] Settings: {config.OFFERS_MAX_COUNT} offers to scrape, {config.SUMMARIZE_MAX_COUNT} kept for the report, "
+          f"models: {config.PRESELECTION_MODEL} (preselection), {config.ANALYSIS_MODEL} (report)")
 
     # 2. Pobranie ofert
     step(2, "Fetching offers from the websites")
@@ -33,24 +44,32 @@ def full_pipeline():
     # 3. Preselekcja przez Claude – filtracja
     step(3, "Preselecting the offers closest to your profile")
     filtered_offers = preselect_offers(offers, user_profile)
-
     if len(filtered_offers) < config.ANALYSIS_THRESHOLD:
-        print(f"[WARNING] Not enough offers to analyze for chatbot, expected at least {config.ANALYSIS_THRESHOLD}, got {len(filtered_offers)}")
-        return
+        raise RuntimeError(f"preselection kept {len(filtered_offers)} offers, fewer than min_offers_for_report "
+                           f"({config.ANALYSIS_THRESHOLD}): no report. Scrape more offers or lower that setting.")
 
     # 4. Pełne opisy ofert
     step(4, "Reading the kept offers' full descriptions")
     add_descriptions(filtered_offers)
+    if not any(offer["opis"] for offer in filtered_offers):
+        print("[WARNING] No offer page gave a description: the report is based on the listings only")
 
     # 5. Analiza przez model
     step(5, "Ranking and describing the offers")
-    result = analyze_offers(filtered_offers, user_profile)
+    report, result = analyze_offers(filtered_offers, user_profile)
+    if report is not None:
+        problems = check_report(report, filtered_offers)
+        for problem in problems:
+            print(f"[WARNING] Report check: {problem}")
+        print(f"[INFO] Report check: {len(report.get('raport') or [])} offers in the report, "
+              + (f"{len(problems)} problem(s) above" if problems else "everything matches the scraped offers"))
 
     # 6. Zapisz
     step(6, "Saving the report")
     save_output(result)
 
-    print(f"\n[INFO] Done in {watch}")
+    print(f"\n[INFO] Claude usage: {describe_totals()}")
+    print(f"[INFO] Done in {_RUN}")
 
 
 if __name__ == "__main__":

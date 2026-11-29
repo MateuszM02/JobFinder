@@ -6,6 +6,7 @@ import difflib
 from importlib.metadata import PackageNotFoundError, version
 import re
 import sys
+import traceback
 
 from settings_spec import SETTINGS_SPEC
 
@@ -94,6 +95,11 @@ def _utf8_console():
             pass
 
 
+def _in_step(job_finder):
+    current = job_finder.CURRENT
+    return f" in step {current['step']}/{job_finder.STEPS} ({current['text']})" if current["step"] else ""
+
+
 def main(argv=None):
     _utf8_console()
     parser = build_parser()
@@ -121,7 +127,11 @@ def main(argv=None):
         print("\nStopped.", file=sys.stderr)
         return 130
     except RuntimeError as e:             # the scraper or the Claude CLI failed: say what, not where
-        print(f"\njob-finder: error: {e}", file=sys.stderr)
+        print(f"\njob-finder: error{_in_step(job_finder)}: {e}", file=sys.stderr)
+        return 1
+    except Exception:                     # a bug in JobFinder: the traceback says where
+        print(f"\njob-finder: bug{_in_step(job_finder)}, please report it:", file=sys.stderr)
+        traceback.print_exc()
         return 1
     return 0
 

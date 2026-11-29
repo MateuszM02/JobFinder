@@ -23,4 +23,7 @@ def analyze_offers(offers, user_profile):
     print(f"[INFO] Claude analysis of {len(offers)} offers done in {watch}, used {describe_usage(usage)}")
 
     report = extract_json(reply)
-    return json.dumps(report, ensure_ascii=False) if isinstance(report, dict) else reply
+    if not isinstance(report, dict):
+        print(f"[WARNING] Claude's answer is not the JSON report asked for: it is saved as it came, unchecked. It starts: {reply[:200]!r}")
+        return None, reply
+    return report, json.dumps(report, ensure_ascii=False)

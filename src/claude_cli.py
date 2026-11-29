@@ -1,8 +1,14 @@
+from collections import Counter
 import json
 import shutil
 import subprocess
+import threading
 
 from configuration import CLAUDE_COMMAND, CLAUDE_TIMEOUT
+
+# Tokens of every Claude call this run, per model: {"haiku": {"calls": 3, "input": ..., "output": ...}}
+TOTALS = {}
+_TOTALS_LOCK = threading.Lock()
 
 # Passed on the command line, so a single line; everything long (instructions, offers) goes to stdin.
 TASK = "Follow the instructions at the start of the input. Reply with only the JSON."
@@ -44,7 +50,11 @@ def run_claude(model, stdin_text, timeout=CLAUDE_TIMEOUT):
         detail = (reply.get("result") or result.stderr or result.stdout or "").strip()[:500]
         raise ClaudeError(f"Claude CLI failed (exit code {result.returncode}): {detail}")
 
-    return reply["result"], reply.get("usage", {})
+    usage = reply.get("usage", {})
+    tokens_in, tokens_out = _tokens(usage)
+    with _TOTALS_LOCK:
+        TOTALS.setdefault(model, Counter()).update(calls=1, input=tokens_in, output=tokens_out)
+    return reply["result"], usage
 
 
 def extract_json(text):
@@ -59,7 +69,17 @@ def extract_json(text):
     return None
 
 
-def describe_usage(usage):
+def _tokens(usage):
     tokens_in = sum(usage.get(k, 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
-    tokens_out = usage.get("output_tokens", 0)
+    return tokens_in, usage.get("output_tokens", 0)
+
+
+def describe_usage(usage):
+    tokens_in, tokens_out = _tokens(usage)
     return f"{tokens_in + tokens_out} tokens (input: {tokens_in}, output: {tokens_out})"
+
+
+def describe_totals():
+    """All Claude calls of this run, e.g. "haiku: 7 calls, 81234 tokens (input: 79000, output: 2234)"."""
+    return "; ".join(f"{model}: {t['calls']} calls, {t['input'] + t['output']} tokens (input: {t['input']}, output: {t['output']})"
+                     for model, t in TOTALS.items()) or "no Claude calls"

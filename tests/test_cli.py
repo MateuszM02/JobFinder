@@ -120,6 +120,17 @@ def test_a_failed_run_says_what_failed_without_a_traceback(monkeypatch, capsys):
     assert "job-finder: error: 'intelligent-web-scraper' not found" in err and "Traceback" not in err
 
 
+def test_a_bug_names_the_step_and_shows_the_traceback(monkeypatch, capsys):
+    def broken():
+        main.step(4, "Reading the kept offers' full descriptions")
+        raise KeyError("opis")
+    monkeypatch.setattr(main, "full_pipeline", broken)
+    assert cli.main([]) == 1
+    err = capsys.readouterr().err
+    assert "job-finder: bug in step 4/6 (Reading the kept offers' full descriptions), please report it" in err
+    assert "Traceback" in err and "KeyError: 'opis'" in err
+
+
 def test_ctrl_c_stops_quietly(monkeypatch, capsys):
     def interrupted():
         raise KeyboardInterrupt
