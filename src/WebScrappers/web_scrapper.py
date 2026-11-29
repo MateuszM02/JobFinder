@@ -36,6 +36,8 @@ def scrape(url, max_records, max_pages=None, timeout=SCRAPER_TIMEOUT, check_upda
     command = shutil.which(SCRAPER_COMMAND)
     if not command:
         raise ScraperError(f"'{SCRAPER_COMMAND}' not found. Run install.ps1 (Windows) or install.sh (macOS / Linux) first.")
+    if not url.lower().startswith(("http://", "https://")):  # links come from web pages: never pass one as an option
+        raise ScraperError(f"{url!r} is not a web address")
 
     env = dict(os.environ, CRAWL4AI_NO_CLOUD_NOTICE="1")
     if not check_updates:
