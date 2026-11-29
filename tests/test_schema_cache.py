@@ -12,7 +12,7 @@ LISTING = [
     {"url": "https://justjoin.it/job-offer/b", "title": "Data Engineer", "company": "Beta", "salary": "", "salary_unit": ""},
 ]
 LISTING_FIELDS = {"stanowisko": ["title"], "firma": ["company"], "technologie": [], "wynagrodzenie": ["salary", "salary_unit"],
-                  "lokalizacja": [], "tryb_pracy": []}
+                  "lokalizacja": [], "tryb_pracy": [], "link": []}
 
 
 class FakeClaude:
@@ -41,6 +41,17 @@ def test_claude_is_asked_once_then_the_cache_is_used(cache_file, capsys):
     assert "stanowisko <- title, firma <- company, wynagrodzenie <- salary / salary_unit" in out
     assert "not on its pages: technologie, lokalizacja, tryb_pracy" in out
     assert "justjoin.it: columns known from schema_cache.json" in out
+
+
+def test_a_website_learned_before_links_were_asked_for_is_asked_again_when_records_have_no_url(cache_file):
+    old = {"stanowisko": ["jobTitle"], "firma": [], "technologie": [], "wynagrodzenie": [], "lokalizacja": [], "tryb_pracy": []}   # cached before "link" existed
+    cache_file.write_text(json.dumps({"pracuj.pl": {"columns": {"listing": {"columns": ["jobTitle", "offers.offerAbsoluteUri"], "fields": old}}}}))
+    records = [{"jobTitle": "Dev", "offers.offerAbsoluteUri": "https://www.pracuj.pl/praca/dev"}]
+    claude = FakeClaude({"listing": dict(old, link=["offers.offerAbsoluteUri"])})
+    assert field_columns("https://www.pracuj.pl/praca/it;kw", "listing", records, ask=claude)["link"] == ["offers.offerAbsoluteUri"]
+    assert field_columns("https://www.pracuj.pl/praca/it;kw", "listing", records, ask=claude)["link"]   # now kept: no 2nd question
+    assert len(claude.calls) == 1
+    assert field_columns("https://justjoin.it/x", "listing", LISTING, ask=claude) and len(claude.calls) == 2  # new site: asked once
 
 
 def test_the_cache_is_keyed_by_the_bare_website_address(cache_file):
@@ -99,7 +110,7 @@ def test_claudes_answer_keeps_only_real_columns_and_known_fields(monkeypatch):
     reply = '```json\n{"stanowisko": ["title", "invented"], "firma": "company", "unknown_field": ["salary"]}\n```'
     monkeypatch.setattr(schema_cache, "run_claude", lambda model, text: (reply, {"input_tokens": 5, "output_tokens": 2}))
     mapping, usage = schema_cache.ask_claude("listing", LISTING)
-    assert mapping == {"stanowisko": ["title"], "firma": [], "technologie": [], "wynagrodzenie": [], "lokalizacja": [], "tryb_pracy": []}
+    assert mapping == {"stanowisko": ["title"], "firma": [], "technologie": [], "wynagrodzenie": [], "lokalizacja": [], "tryb_pracy": [], "link": []}
     assert usage == "7 tokens (input: 5, output: 2)"
 
 

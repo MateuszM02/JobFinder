@@ -25,7 +25,7 @@ empty; nothing is guessed.
 5. **Rank:** Claude (Sonnet) compares them with your profile, using the instructions in `jobFinderPrompt.md`.
 6. **Save** the report in `FoundJobs/`.
 
-A run takes about 3 minutes. Claude is used through the
+A run takes about 6 minutes (1000 offers from 5 job boards; the first run on a new board also learns its pages). Claude is used through the
 [Claude CLI](https://docs.claude.com/en/docs/claude-code) with your Claude subscription (no API key).
 It runs with all tools disabled, because offer texts come from the web.
 

@@ -36,6 +36,7 @@ PAGE_FIELDS = {
         "wynagrodzenie": "the salary: amount(s), and currency or period if in separate columns",
         "lokalizacja": "where the job is: city or cities",
         "tryb_pracy": "work mode: remote / hybrid / office",
+        "link": "the full address (https://...) of the offer's own page, not the company's or a logo",
     },
     "offer": {
         "opis": "the offer's description: duties, requirements, what is offered (several columns allowed)",
@@ -61,7 +62,7 @@ Columns (name: sample values):
 Reply with ONE JSON object and nothing else: for every field, the list of column names that hold it,
 best first, or [] when no column holds it. Use column names exactly as written above. Only map a
 column whose values really are that field: a true / false column only when its name says what it
-means (e.g. "remote" for the work mode), never ids, links, logos or dates.
+means (e.g. "remote" for the work mode), never ids, logos or dates, and links only for the link field.
 """
 
 CACHE_LOCK = threading.RLock() # offer pages are read in parallel: one question per website at a time
@@ -164,13 +165,16 @@ def field_columns(url, kind, records, ask=ask_claude, announce=True):
             required is None or not entry["fields"]
             or any(not all_values(r, entry["fields"].get(required, [])) for r in records)
         )
-        if not needed:
+        # Records without "url" need the link column, which websites learned before it existed lack.
+        no_link = kind == "listing" and entry["fields"] and "link" not in entry["fields"] and any("url" not in r for r in records)
+        if not (needed or no_link):
             if announce:
                 print(f"[INFO] {site}: columns known from {SCHEMA_CACHE_FILE.name}")
             return entry["fields"]
 
-        print(f"[INFO] {site}: {len(new)} column(s) JobFinder has not seen on its {kind} pages "
-              f"({', '.join(new[:5])}{', ...' if len(new) > 5 else ''}): Claude matches them with the offer's fields...")
+        reason = (f"{len(new)} column(s) JobFinder has not seen on its {kind} pages ({', '.join(new[:5])}{', ...' if len(new) > 5 else ''})"
+                  if new else "its offers have no link column known yet")
+        print(f"[INFO] {site}: {reason}: Claude matches them with the offer's fields...")
         watch = Stopwatch()
         mapping, usage = ask(kind, records)
         fields = {field: list(dict.fromkeys(entry["fields"].get(field, []) + mapping.get(field, []))) for field in PAGE_FIELDS[kind]}

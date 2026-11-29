@@ -79,7 +79,8 @@ def to_offer(record, fields):
 
     Only what the job board shows: a field it does not show stays empty, nothing is guessed.
     """
-    link = record.get("url")
+    link = record.get("url") or next(
+        (v for v in first_values(record, fields.get("link", [])) if v.lower().startswith(("http://", "https://"))), None)
     stanowisko = ", ".join(first_values(record, fields.get("stanowisko", [])))
     if not link or not stanowisko:
         return None
@@ -114,7 +115,11 @@ def scrape_offers(url, max_records):
     records = scrape(url, max_records, max_pages=config.SCRAPER_MAX_PAGES)
     if not records:
         return []
-    return to_offers(records, field_columns(url, "listing", records))
+    offers = to_offers(records, field_columns(url, "listing", records))
+    if len(offers) < len(records):
+        print(f"[WARNING] {url}: {len(records) - len(offers)} of {len(records)} records have no link or job title "
+              "on the columns JobFinder knows, so they are skipped")
+    return offers
 
 
 def scrape_listings(site, urls, max_records):
@@ -174,17 +179,31 @@ def fetch_jobs(profile, fetch=fetch_website):
     return offers
 
 
+def record_about(records, offer):
+    """The record of an offer page that is about this offer: the same address, else one naming its job
+    title; None when the page's data is about other offers (e.g. a list of similar offers)."""
+    title = offer["stanowisko"].casefold()
+    same_page = [r for r in records if r.get("url") == offer["link"]]
+    named = [r for r in records if any(isinstance(v, str) and title in v.casefold() for v in r.values())]
+    return (same_page or named or [None])[0]
+
+
 def fetch_description(offer):
+    offer["opis"] = ""
     try:
-        records = scrape(offer["link"], 1, timeout=DESCRIPTION_TIMEOUT, check_updates=False, quick=True)
-        if records:
-            fields = field_columns(offer["link"], "offer", records, announce=False)
-            offer["opis"] = description(records[0], fields.get("opis", []))
-        else:
-            offer["opis"] = ""
+        records = scrape(offer["link"], 5, timeout=DESCRIPTION_TIMEOUT, check_updates=False, quick=True)
     except Exception as e:
         print(f"[WARNING] No description for {offer['link']}: {e}")
-        offer["opis"] = ""
+        return offer
+    record = record_about(records, offer)
+    if record is None:
+        print(f"[WARNING] No description for {offer['link']}: "
+              + ("the page gave nothing" if not records else f"its {len(records)} record(s) are about other offers"))
+        return offer
+    fields = field_columns(offer["link"], "offer", [record], announce=False)
+    offer["opis"] = description(record, fields.get("opis", []))
+    if not offer["opis"]:
+        print(f"[WARNING] No description for {offer['link']}: its page has no description column JobFinder knows")
     return offer
 
 

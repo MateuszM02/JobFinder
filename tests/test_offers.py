@@ -173,16 +173,36 @@ def test_scrape_offers_uses_the_websites_columns(monkeypatch):
     assert web_scrapper.scrape_offers("https://x.pl/list", 10)[0]["stanowisko"] == "Dev"
 
 
+def test_a_link_column_is_used_when_records_have_no_url_and_dropped_records_are_reported(monkeypatch, capsys):
+    records = [{"jobTitle": "Dev", "offers.offerAbsoluteUri": "https://www.pracuj.pl/praca/dev"},
+               {"jobTitle": "QA", "offers.offerAbsoluteUri": "-not-a-link"}, {"jobTitle": ""}]
+    monkeypatch.setattr(web_scrapper, "scrape", lambda url, n, max_pages: records)
+    monkeypatch.setattr(web_scrapper, "field_columns",
+                        lambda url, kind, recs: {"stanowisko": ["jobTitle"], "link": ["offers.offerAbsoluteUri"]})
+    offers = web_scrapper.scrape_offers("https://www.pracuj.pl/praca/it;kw", 10)
+    assert [o["link"] for o in offers] == ["https://www.pracuj.pl/praca/dev"]
+    assert "2 of 3 records have no link or job title" in capsys.readouterr().out
+
+
 def test_a_description_that_cannot_be_read_stays_empty(monkeypatch, capsys):
     def scrape(*args, **kwargs):
         raise web_scrapper.ScraperError("timeout")
 
     monkeypatch.setattr(web_scrapper, "scrape", scrape)
-    offer = web_scrapper.fetch_description({"link": "https://x.pl/1"})
+    offer = web_scrapper.fetch_description({"link": "https://x.pl/1", "stanowisko": "Dev"})
     assert offer["opis"] == "" and "No description for https://x.pl/1: timeout" in capsys.readouterr().out
 
 
-def test_a_description_comes_from_the_offer_pages_columns(monkeypatch):
-    monkeypatch.setattr(web_scrapper, "scrape", lambda *a, **k: [{"url": "u", "description": "We build."}])
+def test_a_description_comes_from_the_record_about_this_offer(monkeypatch):
+    records = [{"title": "Senior Angular Developer", "description": "Someone else's job."},
+               {"title": "AI Engineer (Agentic)", "description": "We build agents."}]
+    monkeypatch.setattr(web_scrapper, "scrape", lambda *a, **k: records)
     monkeypatch.setattr(web_scrapper, "field_columns", lambda url, kind, recs, announce: {"opis": ["description"]})
-    assert web_scrapper.fetch_description({"link": "https://x.pl/1"})["opis"] == "We build."
+    assert web_scrapper.fetch_description({"link": "https://x.pl/1", "stanowisko": "AI Engineer (Agentic)"})["opis"] == "We build agents."
+
+
+def test_an_offer_page_about_other_offers_gives_no_description(monkeypatch, capsys):
+    """nofluffjobs.com: an offer page's data can be a list of similar offers, none of them this one."""
+    monkeypatch.setattr(web_scrapper, "scrape", lambda *a, **k: [{"title": "Senior Angular Developer", "description": "x"}])
+    offer = web_scrapper.fetch_description({"link": "https://x.pl/1", "stanowisko": "Inference Engineer"})
+    assert offer["opis"] == "" and "its 1 record(s) are about other offers" in capsys.readouterr().out
