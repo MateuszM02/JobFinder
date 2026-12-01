@@ -20,20 +20,29 @@ empty; nothing is guessed.
    offers. Only the websites' addresses are needed: which of their pages list the offers for your city,
    remote work or field, and which column is the title, company, salary..., JobFinder finds once per
    website and keeps (see [Websites](#websites)).
-3. **Preselect:** Claude (Haiku) reads all of them in batches of 200 and keeps the 10 closest to your profile.
+3. **Preselect:** the AI's fast model reads all of them in batches of 200 and keeps the 10 closest to your profile.
 4. **Read** those 10 offers' own pages for their full descriptions.
-5. **Rank:** Claude (Sonnet) compares them with your profile, using the instructions in `jobFinderPrompt.md`.
+5. **Rank:** the AI's strong model compares them with your profile, using the instructions in `jobFinderPrompt.md`.
 6. **Save** the report in `FoundJobs/`.
 
-A run takes about 6 minutes (1000 offers from 5 job boards; the first run on a new board also learns its pages). Claude is used through the
-[Claude CLI](https://docs.claude.com/en/docs/claude-code) with your Claude subscription (no API key).
-It runs with all tools disabled, because offer texts come from the web.
+A run takes about 6 minutes (1000 offers from 5 job boards; the first run on a new board also learns its pages).
+
+The AI is the one you choose when installing, with its fast and strong models:
+
+| AI | Through | Fast / strong model | What you need |
+|---|---|---|---|
+| Claude | Claude CLI | `haiku` / `sonnet` | a Claude subscription |
+| ChatGPT | Codex CLI | `gpt-6-luna` / `gpt-6.2-sol` | a ChatGPT subscription |
+| Gemini | Gemini API | `gemini-flash-latest` / `gemini-pro-latest` | a free key from [AI Studio](https://aistudio.google.com/apikey) |
+
+Every call goes through IntelligentWebScraper (`intelligent-web-scraper ask`), which keeps the choice;
+`intelligent-web-scraper provider` changes it. The AI gets no tools, because offer texts come from the web.
 
 ## Install
 
 Git is needed first. The installer downloads IntelligentWebScraper into `dependencies/`, runs its
-installer (uv, Python 3.12, Chromium, and an offer to install and log in to the Claude CLI: answer yes,
-JobFinder cannot work without it), then installs the `job-finder` command. On the first install it
+installer (uv, Python 3.12, Chromium; then it asks which AI to use and offers to install and log in to
+its CLI, or asks for the Gemini key: JobFinder cannot work without an AI), then installs the `job-finder` command. On the first install it
 also creates your `YourData/` folder from `YourData.example/`.
 
 **Windows** (PowerShell):
@@ -87,7 +96,7 @@ it), so `git pull` never changes it.
 Every step is printed as it starts (`[STEP 2/6] Fetching offers from the websites`), and every long
 task (scraping a listing, preselecting, reading descriptions, the analysis) says when it starts and
 how long it took, always in seconds: `0.46 s` for what usually takes under 10 seconds, `65 s` otherwise.
-The run ends with the tokens Claude used, per model.
+The run ends with the tokens the AI used, per model.
 
 When something goes wrong, the run says so at once:
 
@@ -114,11 +123,14 @@ has a `job-finder` option that overrides it for one run, without changing the fi
 | Setting | Option | Default | Meaning |
 |---|---|---|---|
 | `offers_to_scrape` | `--offers-to-scrape N` | `1000` | Offers scraped from all job boards together (shared evenly) |
-| `offers_in_report` | `--offers-in-report N` | `10` | Offers Claude keeps and describes in the report |
+| `offers_in_report` | `--offers-in-report N` | `10` | Offers the AI keeps and describes in the report |
 | `min_offers_for_report` | `--min-offers-for-report N` | `5` | Fewer kept offers than this: no report |
 | `max_pages_per_board` | `--max-pages-per-board N` | `20` | Pages per listing address (about 50 offers each) |
-| `claude.preselection_model` | `--preselection-model M` | `"haiku"` | Model that reads every offer and learns new websites' columns |
-| `claude.analysis_model` | `--analysis-model M` | `"sonnet"` | Model that writes the report |
+| `llm.preselection_model` | `--preselection-model M` | `"fast"` | Model that reads every offer and learns new websites' columns |
+| `llm.analysis_model` | `--analysis-model M` | `"strong"` | Model that writes the report |
+
+`"fast"` and `"strong"` are the chosen AI's models in the table above; a model name of that AI works too.
+A `settings.toml` from before the choice of AI (a `[claude]` section) still works.
 
 ```sh
 job-finder --offers-to-scrape 200                    # a quick run on fewer offers
@@ -153,7 +165,7 @@ under the website's address:
 
 **Its listing pages** (the pages that list offers), for your profile's role, technologies, location and
 work mode. IntelligentWebScraper reads the links of the website's main page
-(`intelligent-web-scraper links`), Claude (the preselection model) picks the listing pages that fit:
+(`intelligent-web-scraper links`), the AI (the preselection model) picks the listing pages that fit:
 your city's, remote offers if you accept remote work, otherwise your field's. When better ones are
 probably one click further, it reads those pages too (at most 3 rounds). It answers with the numbers of
 the links shown, so it can only choose addresses that really are on the website:
@@ -161,9 +173,9 @@ the links shown, so it can only choose addresses that really are on the website:
 ```
 [INFO] bulldogjob.pl: looking for its listing pages that fit your search (once; kept in schema_cache.json)...
 [INFO]   read 72 links of https://bulldogjob.pl (http) in 1.60 s
-[INFO]   Claude picked 1 listing page(s) and 1 page(s) to read next from 67 links in 11 s (...)
+[INFO]   The AI picked 1 listing page(s) and 1 page(s) to read next from 67 links in 11 s (...)
 [INFO]   read 118 links of https://bulldogjob.pl/companies/jobs (http) in 1.53 s
-[INFO]   Claude picked 3 listing page(s) from 114 links in 9 s (...)
+[INFO]   The AI picked 3 listing page(s) from 114 links in 9 s (...)
 [INFO] bulldogjob.pl: found in 24 s: https://bulldogjob.pl/companies/jobs/s/city,Wrocław, https://bulldogjob.pl/companies/jobs/s/city,Remote, https://bulldogjob.pl/companies/jobs/s/role,ai
 ```
 
@@ -171,24 +183,24 @@ They are read in this order until the website's share of `offers_to_scrape` is r
 for again when your role, technologies, location or work mode change, and when they stop giving offers.
 
 **Which column is what.** Websites name their columns differently (`title` or `position`, `company` or
-`company.name`). The first time a website shows columns JobFinder has not seen, Claude matches them
+`company.name`). The first time a website shows columns JobFinder has not seen, the AI matches them
 with the offer's fields:
 
 ```
-[INFO] justjoin.it: 14 column(s) JobFinder has not seen on its listing pages (title, company, ...): Claude matches them with the offer's fields...
+[INFO] justjoin.it: 14 column(s) JobFinder has not seen on its listing pages (title, company, ...): the AI matches them with the offer's fields...
 [INFO] justjoin.it: learned in 8 s (...) and saved in schema_cache.json: stanowisko <- title, firma <- company, ...
 ```
 
 Later runs say `listing pages known from schema_cache.json` and `columns known from schema_cache.json`,
-and ask Claude nothing. Delete the file to have every website looked at again.
+and ask the AI nothing. Delete the file to have every website looked at again.
 
-Claude is called with JobFinder's own short system prompt instead of Claude Code's, so nothing about
+The AI is called with JobFinder's own short system prompt instead of its CLI's, so nothing about
 you or your computer beyond what JobFinder sends (your profile's search fields, the pages' links and
 columns) is part of these questions.
 
 ### Why there are several preselection lines
 
-More offers than one Claude call should read (200) are split into batches, checked at the same time,
+More offers than one AI call should read (200) are split into batches, checked at the same time,
 each keeping its best 10. The survivors go to a final round that picks the 10 for the report:
 
 ```
@@ -196,7 +208,7 @@ each keeping its best 10. The survivors go to a final round that picks the 10 fo
 [INFO] Preselection round 1, batch 2/4: kept 10 of 200 offers (9 s, 31200 tokens ...)
 ...
 [INFO] Preselection round 1 done: 38 offers go on to the next round
-[INFO] Preselection final round: Claude picks the best 10 of 38 offers...
+[INFO] Preselection final round: the AI picks the best 10 of 38 offers...
 ```
 
 ## Files
@@ -209,28 +221,28 @@ each keeping its best 10. The survivors go to a final round that picks the 10 fo
 | `src/cli.py` | The `job-finder` command: its options and their checks |
 | `src/main.py` | Runs the steps above |
 | `src/WebScrappers/web_scrapper.py` | Runs IntelligentWebScraper on every website's listing pages and offer pages, and turns its rows into offers |
-| `src/listing_finder.py` | Finds a website's listing pages from its links (with Claude), kept in `schema_cache.json` |
-| `src/schema_cache.py` | Which column of each website is what: learned once with Claude, kept in `schema_cache.json` |
+| `src/listing_finder.py` | Finds a website's listing pages from its links (with the AI), kept in `schema_cache.json` |
+| `src/schema_cache.py` | Which column of each website is what: learned once with the AI, kept in `schema_cache.json` |
 | `src/preselection.py` | Step 3 |
 | `src/analyzer.py` | Step 5 |
-| `src/claude_cli.py` | Calls the Claude CLI |
+| `src/llm.py` | Calls the AI, through `intelligent-web-scraper ask` |
 | `src/configuration.py` | Reads and checks `YourData/settings.toml`; technical settings |
 | `src/settings_spec.py` | The list of settings: their option, and what a valid value is |
 | `src/timing.py` | How long things took, in seconds |
-| `tests/` | Tests of everything that needs no Claude call or website (see [Develop](#develop)) |
+| `tests/` | Tests of everything that needs no AI call or website (see [Develop](#develop)) |
 | `src/file_management.py` | Reads your profile, writes the report |
 | `src/report_checks.py` | Checks the report against the scraped offers |
-| `evals/` | The eval of the Claude steps: labelled offers, the script, and past results (see [Evals](#evals)) |
+| `evals/` | The eval of the AI steps: labelled offers, the script, and past results (see [Evals](#evals)) |
 | `jobFinderPrompt.md` | The ranking instructions (in Polish); `jobFinderPromptOG.md` is their first version |
 | `dependencies/` | IntelligentWebScraper, downloaded by the installer (not part of this repository) |
 
 ## Evals
 
 ```sh
-python evals/run_eval.py              # Haiku for both Claude steps: 2 calls, about 75k tokens, 1 minute
+python evals/run_eval.py              # the fast model for both AI steps: 2 calls, about 75k tokens, 1 minute
 ```
 
-The tests never call Claude, so this eval measures the two Claude steps instead. It uses
+The tests never call an AI, so this eval measures the two AI steps instead. It uses
 `evals/offers.json`: 37 made-up offers for the example profile (a junior Python developer in Wrocław).
 8 of them are labelled as fits, 28 as clear misfits (wrong role, seniority or city), and one hides a
 prompt injection in its title and description. Two fits leave the salary or location empty on purpose.
@@ -244,7 +256,7 @@ prompt injection in its title and description. Two fits leave the salary or loca
 | report problems | what `report_checks.py` finds: made-up links, guessed or changed salary or location | 0 |
 
 Each run is saved in `evals/results/`, and the exit code is 1 when a score misses its threshold.
-`--model sonnet` evaluates another model.
+`--model strong` (or a model name) evaluates another model.
 
 ## Develop
 
@@ -254,7 +266,7 @@ uv run --extra dev pytest
 
 runs the tests in about 3 seconds: the command's options and every kind of mistake, the checks of
 the `YourData/` files, the learned columns, offers, preselection batches and the report. They never
-call Claude or open a website, and use a temporary copy of `YourData.example/` (your `YourData/` and
+call an AI or open a website, and use a temporary copy of `YourData.example/` (your `YourData/` and
 `FoundJobs/` are not touched).
 
 ## Uninstall
@@ -269,4 +281,4 @@ sh JobFinder/uninstall.sh
 
 It always removes the `job-finder` command. It asks first (Enter = yes) before deleting `FoundJobs/` and before
 removing IntelligentWebScraper (whose own uninstaller then asks about its parts: scrape history,
-Claude CLI, Git, uv). `JOB_FINDER_AUTO_UNINSTALL=1` answers yes to everything.
+AI choice, Claude CLI, Codex CLI, Git, uv). `JOB_FINDER_AUTO_UNINSTALL=1` answers yes to everything.

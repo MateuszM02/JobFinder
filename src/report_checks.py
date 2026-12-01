@@ -1,4 +1,4 @@
-"""Checks of Claude's report against the offers it was given: JobFinder promises that nothing is made up
+"""Checks of the AI's report against the offers it was given: JobFinder promises that nothing is made up
 or guessed, so every report is checked before it is saved (and by evals/run_eval.py)."""
 import re
 
@@ -14,7 +14,7 @@ def amounts(text):
 
 
 def check_report(report, offers):
-    """Everything wrong with the report (Claude's JSON), as one sentence each; [] when it is fine."""
+    """Everything wrong with the report (the AI's JSON), as one sentence each; [] when it is fine."""
     if not isinstance(report, dict) or not isinstance(report.get("raport"), list):
         return ['the report has no "raport" list']
     by_link = {offer["link"]: offer for offer in offers}

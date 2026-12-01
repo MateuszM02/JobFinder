@@ -32,8 +32,8 @@ def error_of(capsys, *args):
 # ------------------------------------------------------------------ runs
 def test_no_options_runs_with_the_settings_file(pipeline):
     assert cli.main([]) == 0
-    assert pipeline == [{"offers": 1000, "report": 10, "minimum": 5, "pages": 20, "preselection": "haiku",
-                         "analysis": "sonnet", "websites": ["bulldogjob.pl", "justjoin.it"]}]
+    assert pipeline == [{"offers": 1000, "report": 10, "minimum": 5, "pages": 20, "preselection": "fast",
+                         "analysis": "strong", "websites": ["bulldogjob.pl", "justjoin.it"]}]
 
 
 def test_options_override_the_settings_file_for_this_run(pipeline, capsys):

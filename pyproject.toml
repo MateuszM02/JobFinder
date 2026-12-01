@@ -5,11 +5,11 @@ build-backend = "hatchling.build"
 [project]
 name = "job-finder"
 version = "0.2.0"
-description = "Finds the job offers that fit your profile: scrapes job boards, then Claude preselects and ranks them."
+description = "Finds the job offers that fit your profile: scrapes job boards, then an AI (Claude, ChatGPT or Gemini) preselects and ranks them."
 requires-python = ">=3.11"          # tomllib reads YourData/*.toml
 dependencies = []
 # Nothing beyond the standard library. JobFinder runs two commands that install.ps1 / install.sh set up:
-# intelligent-web-scraper (from dependencies/IntelligentWebScrapper) and the Claude CLI (claude).
+# intelligent-web-scraper (from dependencies/IntelligentWebScrapper), which also makes every LLM call.
 
 [project.scripts]
 job-finder = "cli:main"

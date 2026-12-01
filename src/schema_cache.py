@@ -4,7 +4,7 @@
   "justjoin.it": {
     "listings": {"for": {the profile values they fit}, "urls": [its listing pages]},   (listing_finder.py)
     "columns": {
-      "listing": {"columns": [every column Claude has seen], "fields": {"stanowisko": ["title"], ...}},
+      "listing": {"columns": [every column the AI has seen], "fields": {"stanowisko": ["title"], ...}},
       "offer": {"columns": [...], "fields": {"opis": ["description"]}}
     }
   }
@@ -12,7 +12,7 @@
 
 This module: which column of a website's pages holds the job title, the company, the salary, ...
 IntelligentWebScraper reads any page by itself, but names the columns itself too, per website ("title"
-on one, "position" on another). The first time a website shows columns JobFinder has not seen, Claude
+on one, "position" on another). The first time a website shows columns JobFinder has not seen, the AI
 (the preselection model) matches them with JobFinder's fields once, and the answer is reused.
 
 A field can have several columns: the first one with a value is used (all of them for the salary and
@@ -23,11 +23,11 @@ import json
 import re
 import threading
 
-from claude_cli import describe_usage, extract_json, run_claude
+from llm import describe_usage, extract_json, run_llm
 from configuration import PRESELECTION_MODEL, SCHEMA_CACHE_FILE, host
 from timing import Stopwatch
 
-# What each field means, for Claude. The listing gives the offers; an offer's own page its description.
+# What each field means, for the AI. The listing gives the offers; an offer's own page its description.
 PAGE_FIELDS = {
     "listing": {
         "stanowisko": "the job title (position)",
@@ -134,15 +134,15 @@ def _samples(records, column, limit=3):
     return " | ".join(seen) or "(empty)"
 
 
-def ask_claude(kind, records):
-    """{field: [columns]} for these records' columns, as Claude matches them. Raises ClaudeError."""
+def ask_ai(kind, records):
+    """{field: [columns]} for these records' columns, as the AI matches them. Raises LLMError."""
     fields = PAGE_FIELDS[kind]
     columns = columns_of(records)
     stdin_text = INSTRUCTIONS.format(
         fields="\n".join(f"- {field}: {meaning}" for field, meaning in fields.items()),
         columns="\n".join(f"- {column}: {_samples(records, column)}" for column in columns),
     )
-    reply, usage = run_claude(PRESELECTION_MODEL, stdin_text)
+    reply, usage = run_llm(PRESELECTION_MODEL, stdin_text)
     answer = extract_json(reply)
     if not isinstance(answer, dict):
         answer = {}
@@ -152,9 +152,9 @@ def ask_claude(kind, records):
     return mapping, describe_usage(usage)
 
 
-def field_columns(url, kind, records, ask=ask_claude, announce=True):
+def field_columns(url, kind, records, ask=ask_ai, announce=True):
     """{field: [columns]} for this website's pages of this kind ("listing" or "offer"): from
-    schema_cache.json, asking Claude first when these records have columns it has not seen yet."""
+    schema_cache.json, asking the AI first when these records have columns it has not seen yet."""
     site = host(url)
     with CACHE_LOCK:
         cache = load_cache()
@@ -174,7 +174,7 @@ def field_columns(url, kind, records, ask=ask_claude, announce=True):
 
         reason = (f"{len(new)} column(s) JobFinder has not seen on its {kind} pages ({', '.join(new[:5])}{', ...' if len(new) > 5 else ''})"
                   if new else "its offers have no link column known yet")
-        print(f"[INFO] {site}: {reason}: Claude matches them with the offer's fields...")
+        print(f"[INFO] {site}: {reason}: the AI matches them with the offer's fields...")
         watch = Stopwatch()
         mapping, usage = ask(kind, records)
         fields = {field: list(dict.fromkeys(entry["fields"].get(field, []) + mapping.get(field, []))) for field in PAGE_FIELDS[kind]}

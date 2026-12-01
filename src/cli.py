@@ -126,7 +126,7 @@ def main(argv=None):
     except KeyboardInterrupt:
         print("\nStopped.", file=sys.stderr)
         return 130
-    except RuntimeError as e:             # the scraper or the Claude CLI failed: say what, not where
+    except RuntimeError as e:             # the scraper or the AI failed: say what, not where
         print(f"\njob-finder: error{_in_step(job_finder)}: {e}", file=sys.stderr)
         return 1
     except Exception:                     # a bug in JobFinder: the traceback says where

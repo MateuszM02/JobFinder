@@ -121,7 +121,7 @@ def save_output(text: str):
         human = json_to_human_report(data)  # ← konwersja JSON → raport
         dynamic_path.write_text(human, encoding="utf-8")
     except json.JSONDecodeError:
-        print("[WARNING] The report is not JSON, so it is saved as Claude wrote it")
+        print("[WARNING] The report is not JSON, so it is saved as the AI wrote it")
         dynamic_path.write_text(text, encoding="utf-8")
 
     print(f"[INFO] Saved results to {dynamic_path}")

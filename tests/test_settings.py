@@ -10,7 +10,7 @@ from conftest import PROJECT, run_cli
 
 def example_settings():
     return {"offers_to_scrape": 1000, "offers_in_report": 10, "min_offers_for_report": 5, "max_pages_per_board": 20,
-            "claude": {"preselection_model": "haiku", "analysis_model": "sonnet"}}
+            "llm": {"preselection_model": "fast", "analysis_model": "strong"}}
 
 
 def test_the_example_settings_are_valid():
@@ -20,13 +20,13 @@ def test_the_example_settings_are_valid():
 
 @pytest.mark.parametrize("change, message", [
     (lambda s: s.pop("offers_to_scrape"), "offers_to_scrape is missing (see YourData.example/settings.toml)"),
-    (lambda s: s.pop("claude"), "claude.preselection_model is missing"),
+    (lambda s: s.pop("llm"), "llm.preselection_model is missing"),
     (lambda s: s.update(offers_to_scrape="1000"), "offers_to_scrape must be a whole number, 1 or more (it is '1000')"),
     (lambda s: s.update(offers_to_scrape=0), "offers_to_scrape must be a whole number, 1 or more (it is 0)"),
     (lambda s: s.update(offers_in_report=True), "offers_in_report must be a whole number, 1 or more (it is True)"),
     (lambda s: s.update(max_pages_per_board=2.5), "max_pages_per_board must be a whole number, 1 or more (it is 2.5)"),
-    (lambda s: s["claude"].update(analysis_model=""), 'claude.analysis_model must be a name in quotes, e.g. "sonnet"'),
-    (lambda s: s["claude"].update(analysis_model=3), 'claude.analysis_model must be a name in quotes'),
+    (lambda s: s["llm"].update(analysis_model=""), 'llm.analysis_model must be a name in quotes, e.g. "strong"'),
+    (lambda s: s["llm"].update(analysis_model=3), 'llm.analysis_model must be a name in quotes'),
     (lambda s: s.update(offers_in_report=11, offers_to_scrape=10), "offers_in_report (11) can't be more than offers_to_scrape (10)"),
     (lambda s: s.update(min_offers_for_report=11), "min_offers_for_report (11) can't be more than offers_in_report (10)"),
 ])

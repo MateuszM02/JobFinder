@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-import claude_cli
+import llm
 import listing_finder
 import schema_cache
 from listing_finder import ListingError, find_listings, forget_listings, known_listings, listings_for
@@ -99,8 +99,8 @@ def ask_with_reply(monkeypatch, reply, candidates):
         asked.append(text)
         return reply, {"input_tokens": 3, "output_tokens": 1}
 
-    monkeypatch.setattr(listing_finder, "run_claude", fake_claude)
-    return listing_finder.ask_claude("jobs.pl", PROFILE, candidates), asked
+    monkeypatch.setattr(listing_finder, "run_llm", fake_claude)
+    return listing_finder.ask_ai("jobs.pl", PROFILE, candidates), asked
 
 
 CANDIDATES = [("https://jobs.pl", "this website's main page", True), ("https://jobs.pl/a", "A", False),
@@ -243,26 +243,29 @@ def test_without_intelligent_web_scraper(monkeypatch):
         listing_finder.read_links("https://jobs.pl")
 
 
-# ------------------------------------------------------------------ every Claude call
-def test_claude_runs_with_jobfinders_own_system_prompt_and_no_tools(monkeypatch):
+# ------------------------------------------------------------------ every AI call
+def test_the_ai_is_asked_through_the_scraper_with_jobfinders_own_system_prompt(monkeypatch):
     calls = []
 
     def fake_run(args, **kwargs):
         calls.append((args, kwargs["input"]))
-        return subprocess.CompletedProcess(args, 0, json.dumps({"result": "[]", "usage": {}}), "")
+        reply = {"model": "gpt-6-luna", "text": "[]", "usage": {"input_tokens": 7, "output_tokens": 2}}
+        return subprocess.CompletedProcess(args, 0, json.dumps(reply), "")
 
-    monkeypatch.setattr(claude_cli.shutil, "which", lambda name: "/bin/claude")
-    monkeypatch.setattr(claude_cli.subprocess, "run", fake_run)
-    assert claude_cli.run_claude("haiku", "the request") == ("[]", {})
+    monkeypatch.setattr(llm.shutil, "which", lambda name: "/bin/intelligent-web-scraper")
+    monkeypatch.setattr(llm.subprocess, "run", fake_run)
+    monkeypatch.setattr(llm, "TOTALS", {})
+    assert llm.run_llm("fast", "the request") == ("[]", {"input_tokens": 7, "output_tokens": 2})
     args, given = calls[0]
-    assert args[args.index("--system-prompt") + 1] == claude_cli.SYSTEM_PROMPT       # not Claude Code's personal one
-    assert args[args.index("--tools") + 1] == "" and args[args.index("--model") + 1] == "haiku"
+    assert args[:2] == ["/bin/intelligent-web-scraper", "ask"] and args[args.index("--model") + 1] == "fast"
+    assert args[args.index("--system") + 1] == llm.SYSTEM_PROMPT              # not the AI's CLI's personal one
     assert given == "the request"
+    assert llm.describe_totals() == "gpt-6-luna: 1 calls, 9 tokens (input: 7, output: 2)"   # the real model's name
 
 
-def test_a_failed_claude_call_says_why(monkeypatch):
-    monkeypatch.setattr(claude_cli.shutil, "which", lambda name: "/bin/claude")
-    monkeypatch.setattr(claude_cli.subprocess, "run", lambda args, **k: subprocess.CompletedProcess(
-        args, 1, json.dumps({"is_error": True, "result": "Not logged in"}), ""))
-    with pytest.raises(claude_cli.ClaudeError, match="Claude CLI failed \\(exit code 1\\): Not logged in"):
-        claude_cli.run_claude("haiku", "x")
+def test_a_failed_ai_call_says_why(monkeypatch):
+    monkeypatch.setattr(llm.shutil, "which", lambda name: "/bin/intelligent-web-scraper")
+    monkeypatch.setattr(llm.subprocess, "run", lambda args, **k: subprocess.CompletedProcess(
+        args, 1, "", "Codex CLI is not logged in. Run: codex login\n"))
+    with pytest.raises(llm.LLMError, match="AI call failed \\(exit code 1\\): Codex CLI is not logged in"):
+        llm.run_llm("fast", "x")

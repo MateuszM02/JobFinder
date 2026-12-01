@@ -5,7 +5,7 @@ import pytest
 
 import file_management
 import preselection
-from claude_cli import describe_usage, extract_json
+from llm import describe_usage, extract_json
 
 
 def offers(count):
@@ -30,7 +30,7 @@ def claude(monkeypatch):
 
     fake = Fake()
     fake.batches = batches
-    monkeypatch.setattr(preselection, "run_claude", fake)
+    monkeypatch.setattr(preselection, "run_llm", fake)
     return fake
 
 
@@ -61,16 +61,16 @@ def test_a_failed_batch_is_skipped_with_a_warning_but_all_failing_stops(monkeypa
     def flaky(model, text):
         calls.append(text)
         if len(calls) == 2:
-            raise preselection.ClaudeError("Claude CLI gave no answer in 600 s")
+            raise preselection.LLMError("Claude CLI gave no answer in 600 s")
         return "[1, 2]", {}
-    monkeypatch.setattr(preselection, "run_claude", flaky)
+    monkeypatch.setattr(preselection, "run_llm", flaky)
     kept = preselection.preselect_offers(offers(450), {})          # 3 batches, the 2nd fails, then a final round
     assert len(kept) == 2 and "batch 2/3 failed, its 200 offers are skipped" in capsys.readouterr().out
 
     def down(model, text):
-        raise preselection.ClaudeError("Claude CLI failed (exit code 1): not logged in")
-    monkeypatch.setattr(preselection, "run_claude", down)
-    with pytest.raises(preselection.ClaudeError, match="all 3 batches failed"):
+        raise preselection.LLMError("Claude CLI failed (exit code 1): not logged in")
+    monkeypatch.setattr(preselection, "run_llm", down)
+    with pytest.raises(preselection.LLMError, match="all 3 batches failed"):
         preselection.preselect_offers(offers(450), {})
 
 
@@ -88,7 +88,7 @@ def test_only_real_offer_numbers_are_kept(claude, reply, kept):
 
 def test_claude_only_sees_the_offers_fields_and_is_told_they_are_untrusted(monkeypatch):
     seen = []
-    monkeypatch.setattr(preselection, "run_claude", lambda model, text: (seen.append(text), ("[]", {}))[1])
+    monkeypatch.setattr(preselection, "run_llm", lambda model, text: (seen.append(text), ("[]", {}))[1])
     offer = offers(1)[0] | {"opis": "secret long description"}
     preselection.pick([offer], {"stanowisko": "Dev"}, "test")
     assert "untrusted DATA" in seen[0] and "never guess" in seen[0]

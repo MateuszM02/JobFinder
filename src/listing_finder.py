@@ -2,7 +2,7 @@
 websites.toml only needs its address ("bulldogjob.pl").
 
 1. IntelligentWebScraper reads every link of the website's main page (`intelligent-web-scraper links`).
-2. Claude (the preselection model, tools disabled) gets them numbered, with your role, technologies,
+2. The AI (the preselection model, no tools) gets them numbered, with your role, technologies,
    location and work mode, and answers with numbers only: the listing pages to scrape (filtered to your
    city / remote work / field if the website has such pages), and pages worth reading next when better
    listings are probably one click further (bulldogjob.pl: its main page -> "Oferty pracy" -> each city).
@@ -17,7 +17,7 @@ import shutil
 import subprocess
 import tempfile
 
-from claude_cli import describe_usage, extract_json, run_claude
+from llm import describe_usage, extract_json, run_llm
 from configuration import (
     LINK_PAGES_PER_ROUND, LINK_ROUNDS, LINKS_TIMEOUT, LISTINGS_PER_WEBSITE, PRESELECTION_MODEL, SCHEMA_CACHE_FILE,
     SCRAPER_COMMAND, host,
@@ -27,7 +27,7 @@ from timing import Stopwatch
 
 # The profile values the listings depend on: they are looked for again when one of these changes.
 SEARCH_FIELDS = ("stanowisko", "technologie", "lokalizacja", "tryb_pracy")
-MAX_LINKS = 600 # links shown to Claude at once
+MAX_LINKS = 600 # links shown to the AI at once
 
 INSTRUCTIONS = """\
 You help a job search program find the pages of a job board that list job offers.
@@ -88,7 +88,7 @@ def read_links(url):
     return page["links"]
 
 
-def ask_claude(site, profile, candidates):
+def ask_ai(site, profile, candidates):
     """(listing numbers, explore numbers, usage) for the numbered candidates [(url, text, read)]."""
     search = search_of(profile)
     technologies = search["technologie"]
@@ -105,7 +105,7 @@ def ask_claude(site, profile, candidates):
         links="\n".join(f"{n}. {url} | {text or '(no text)'}{' | already read' if read else ' | not read'}"
                         for n, (url, text, read) in enumerate(candidates, 1)),
     )
-    reply, usage = run_claude(PRESELECTION_MODEL, stdin_text)
+    reply, usage = run_llm(PRESELECTION_MODEL, stdin_text)
     answer = extract_json(reply)
     if not isinstance(answer, dict):
         answer = {}
@@ -118,7 +118,7 @@ def ask_claude(site, profile, candidates):
     return numbers("listings", LISTINGS_PER_WEBSITE), numbers("explore", LINK_PAGES_PER_ROUND), describe_usage(usage)
 
 
-def find_listings(site, profile, read=read_links, ask=ask_claude, avoid=()):
+def find_listings(site, profile, read=read_links, ask=ask_ai, avoid=()):
     """The website's listing pages for this profile, best first (only addresses found on its pages)."""
     links = {} # address -> link text, in the order found
     read_pages = []
@@ -145,7 +145,7 @@ def find_listings(site, profile, read=read_links, ask=ask_claude, avoid=()):
         listings, explore, usage = ask(site, profile, candidates)
         listings = [candidates[n - 1][0] for n in listings]
         explore = [candidates[n - 1][0] for n in explore if not candidates[n - 1][2]]
-        print(f"[INFO]   Claude picked {len(listings)} listing page(s)"
+        print(f"[INFO]   The AI picked {len(listings)} listing page(s)"
               + (f" and {len(explore)} page(s) to read next" if explore else "")
               + f" from {len(candidates)} links in {watch} ({usage})")
         best = listings or best

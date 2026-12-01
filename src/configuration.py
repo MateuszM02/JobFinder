@@ -130,11 +130,11 @@ def _set_constants():
     global ANALYSIS_MODEL, ANALYSIS_THRESHOLD, PRESELECTION_MODEL, OFFERS_MAX_COUNT, SUMMARIZE_MAX_COUNT, SCRAPER_MAX_PAGES
 
     # 1. analyzer.py
-    ANALYSIS_MODEL = SETTINGS["claude"]["analysis_model"] # Claude CLI model alias (sonnet = newest Sonnet)
+    ANALYSIS_MODEL = SETTINGS["llm"]["analysis_model"] # "fast", "strong" or a model name of the AI you chose
     ANALYSIS_THRESHOLD = SETTINGS["min_offers_for_report"] # don't run analysis if there are less offers than that
 
     # 2. preselection.py, schema_cache.py
-    PRESELECTION_MODEL = SETTINGS["claude"]["preselection_model"] # it reads every scraped offer
+    PRESELECTION_MODEL = SETTINGS["llm"]["preselection_model"] # it reads every scraped offer
 
     # 4. web_scrapper.py
     OFFERS_MAX_COUNT = SETTINGS["offers_to_scrape"] # offers scraped from all websites together
@@ -143,6 +143,8 @@ def _set_constants():
 
 
 SETTINGS = _load_toml(SETTINGS_FILE)
+if "llm" not in SETTINGS and "claude" in SETTINGS: # settings.toml of versions before the choice of AI
+    SETTINGS["llm"] = SETTINGS.pop("claude")
 if _found := problems(SETTINGS):
     raise SystemExit(f"{SETTINGS_FILE} needs fixing:\n" + "\n".join(f"  - {p}" for p in _found))
 _set_constants()
@@ -154,19 +156,18 @@ WEBSITES = list(ALL_WEBSITES) # the ones searched this run (job-finder --website
 
 # 5. ------------------- listing_finder.py -------------------------------
 
-LISTINGS_PER_WEBSITE = 3 # listing pages Claude may pick on one website
+LISTINGS_PER_WEBSITE = 3 # listing pages the AI may pick on one website
 LINK_PAGES_PER_ROUND = 2 # pages it may ask to read next for better listings
 LINK_ROUNDS = 3 # times it may do so
 LINKS_TIMEOUT = 2 * 60 # seconds for reading one page's links
 
 # 2. ------------------- preselection.py ---------------------------------
 
-PRESELECTION_BATCH = 200 # offers per Claude call; each batch gives its best SUMMARIZE_MAX_COUNT
+PRESELECTION_BATCH = 200 # offers per AI call; each batch gives its best SUMMARIZE_MAX_COUNT
 PRESELECTION_WORKERS = 4 # batches sent at the same time
 
-# Every LLM call goes through the Claude CLI (your Claude subscription; install.ps1 / install.sh offers it)
-CLAUDE_COMMAND = "claude"
-CLAUDE_TIMEOUT = 10 * 60 # seconds for one Claude CLI call
+# Every LLM call goes through `intelligent-web-scraper ask`, to the AI chosen when installing (Claude, ChatGPT or Gemini)
+LLM_TIMEOUT = 10 * 60 # seconds for one call
 
 # 3. ------------------- file_management.py ------------------------------
 

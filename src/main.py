@@ -18,7 +18,7 @@ def step(number, text):
 
 def full_pipeline():
     from analyzer import analyze_offers  # noqa: PLC0415
-    from claude_cli import describe_totals  # noqa: PLC0415
+    from llm import describe_totals  # noqa: PLC0415
     from file_management import load_user_profile, save_output  # noqa: PLC0415
     from preselection import preselect_offers  # noqa: PLC0415
     from report_checks import check_report  # noqa: PLC0415
@@ -41,7 +41,7 @@ def full_pipeline():
     if not offers:
         raise RuntimeError("no offers could be fetched from any job board (see the messages above)")
 
-    # 3. Preselekcja przez Claude – filtracja
+    # 3. Preselekcja przez AI – filtracja
     step(3, "Preselecting the offers closest to your profile")
     filtered_offers = preselect_offers(offers, user_profile)
     if len(filtered_offers) < config.ANALYSIS_THRESHOLD:
@@ -68,7 +68,7 @@ def full_pipeline():
     step(6, "Saving the report")
     save_output(result)
 
-    print(f"\n[INFO] Claude usage: {describe_totals()}")
+    print(f"\n[INFO] AI usage: {describe_totals()}")
     print(f"[INFO] Done in {_RUN}")
 
 

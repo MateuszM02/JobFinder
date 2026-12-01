@@ -1,7 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import json
 
-from claude_cli import ClaudeError, describe_usage, extract_json, run_claude
+from llm import LLMError, describe_usage, extract_json, run_llm
 from configuration import PRESELECTION_BATCH, PRESELECTION_MODEL, PRESELECTION_WORKERS, SUMMARIZE_MAX_COUNT
 from timing import Stopwatch
 
@@ -19,7 +19,7 @@ OFFER_FIELDS = ("stanowisko", "firma", "technologie", "wynagrodzenie", "lokaliza
 
 
 def pick(offers, profile, label):
-    """One Claude call: the best offers of this batch, best first. label names the batch in the log."""
+    """One AI call: the best offers of this batch, best first. label names the batch in the log."""
     watch = Stopwatch()
     numbered = {i: {k: offer[k] for k in OFFER_FIELDS} for i, offer in enumerate(offers, 1)}
     stdin_text = "\n\n".join([
@@ -27,7 +27,7 @@ def pick(offers, profile, label):
         "CANDIDATE PROFILE:\n" + json.dumps(profile, ensure_ascii=False),
         "OFFERS:\n" + "\n".join(f"{i}. {json.dumps(o, ensure_ascii=False)}" for i, o in numbered.items()),
     ])
-    reply, usage = run_claude(PRESELECTION_MODEL, stdin_text)
+    reply, usage = run_llm(PRESELECTION_MODEL, stdin_text)
     took = f"{watch}, {describe_usage(usage)}"
 
     numbers = extract_json(reply)
@@ -45,7 +45,7 @@ def preselect(offers, profile, round_number=1):
     round, until one batch is left, whose best are the result."""
     if len(offers) <= PRESELECTION_BATCH:
         label = "final round" if round_number > 1 else "(one batch)"
-        print(f"[INFO] Preselection {label}: Claude picks the best {SUMMARIZE_MAX_COUNT} of {len(offers)} offers...")
+        print(f"[INFO] Preselection {label}: the AI picks the best {SUMMARIZE_MAX_COUNT} of {len(offers)} offers...")
         return pick(offers, profile, label)
 
     batches = [offers[i:i + PRESELECTION_BATCH] for i in range(0, len(offers), PRESELECTION_BATCH)]
@@ -56,21 +56,21 @@ def preselect(offers, profile, round_number=1):
         label = f"round {round_number}, batch {numbered[0]}/{len(batches)}"
         try:
             return pick(numbered[1], profile, label)
-        except ClaudeError as e:
+        except LLMError as e:
             print(f"[WARNING] Preselection {label} failed, its {len(numbered[1])} offers are skipped: {e}")
             return None
 
     with ThreadPoolExecutor(max_workers=PRESELECTION_WORKERS) as pool:
         results = list(pool.map(pick_or_skip, enumerate(batches, 1)))
     if all(result is None for result in results):
-        raise ClaudeError(f"preselection round {round_number}: all {len(batches)} batches failed (see the warnings above)")
+        raise LLMError(f"preselection round {round_number}: all {len(batches)} batches failed (see the warnings above)")
     survivors = [offer for result in results if result for offer in result]
     print(f"[INFO] Preselection round {round_number} done: {len(survivors)} offers go on to the next round")
     return preselect(survivors, profile, round_number + 1)
 
 
 def preselect_offers(offers, profile):
-    print(f"[INFO] Preselecting the {SUMMARIZE_MAX_COUNT} offers closest to your profile with Claude ({PRESELECTION_MODEL})...")
+    print(f"[INFO] Preselecting the {SUMMARIZE_MAX_COUNT} offers closest to your profile with the AI ({PRESELECTION_MODEL})...")
     watch = Stopwatch()
     picked = preselect(offers, profile)
     print(f"[INFO] Preselection kept {len(picked)}/{len(offers)} offers in {watch}")

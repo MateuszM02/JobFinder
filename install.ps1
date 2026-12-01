@@ -6,7 +6,8 @@
 # JobFinder scrapes job boards with IntelligentWebScraper, a mandatory dependency: this script clones
 # it into dependencies\IntelligentWebScrapper (or pulls it there when already cloned) and runs its own
 # installer, which installs uv, Python 3.12, the intelligent-web-scraper command and Chromium, and
-# offers the Claude CLI (JobFinder needs it too: every LLM call goes through it). Then it creates
+# asks which AI to use: Claude, ChatGPT or Gemini (JobFinder uses it too: every LLM call goes through
+# `intelligent-web-scraper ask`), offering that AI's CLI and login. Then it creates
 # the job-finder command with uv, and YourData\ (your profile and search settings) from
 # YourData.example\ unless you already have it. Reports are saved in FoundJobs\.
 # Safe to re-run to update (git pull first). uninstall.ps1 removes it all again.
@@ -92,11 +93,6 @@ if (Test-Path -LiteralPath $oldReports) {
         if (-not (Get-ChildItem -LiteralPath $oldJobs -Force)) { Remove-Item -LiteralPath $oldJobs }
     }
     Write-Host "Moved your earlier reports from $oldReports to FoundJobs\."
-}
-
-if (-not (Test-Command claude)) {
-    Write-Host ""
-    Write-Warning "JobFinder needs the Claude CLI to preselect and analyse offers. Install it with: irm https://claude.ai/install.ps1 | iex , then run: claude auth login"
 }
 
 Write-Host ""

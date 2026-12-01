@@ -2,7 +2,7 @@
 #
 # Everything else is found automatically and kept in YourData/schema_cache.json:
 #   - which pages of the website list the offers that fit your profile (your city, remote work,
-#     your field): read from the website's own links, picked by Claude; found again when your
+#     your field): read from the website's own links, picked by the AI; found again when your
 #     location, work mode, role or technologies change;
 #   - which column of those pages is the title, company, salary...
 # offers_to_scrape (settings.toml) is shared evenly between the websites.

@@ -5,7 +5,7 @@
 #
 # Always removes the job-finder command. Asks first (Enter = yes) before deleting your reports
 # (FoundJobs/), and before removing IntelligentWebScraper: then its own uninstaller runs (it asks
-# about your scrape history, the Claude CLI, Git and uv) and dependencies/IntelligentWebScrapper is deleted.
+# about your scrape history and AI choice, the Claude and Codex CLIs, Git and uv) and dependencies/IntelligentWebScrapper is deleted.
 #
 # Environment variables:
 #   JOB_FINDER_AUTO_UNINSTALL=1   answer yes to every question, IntelligentWebScraper's included (remove everything)

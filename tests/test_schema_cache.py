@@ -108,8 +108,8 @@ def test_an_unreadable_cache_is_learned_again(cache_file, capsys):
 
 def test_claudes_answer_keeps_only_real_columns_and_known_fields(monkeypatch):
     reply = '```json\n{"stanowisko": ["title", "invented"], "firma": "company", "unknown_field": ["salary"]}\n```'
-    monkeypatch.setattr(schema_cache, "run_claude", lambda model, text: (reply, {"input_tokens": 5, "output_tokens": 2}))
-    mapping, usage = schema_cache.ask_claude("listing", LISTING)
+    monkeypatch.setattr(schema_cache, "run_llm", lambda model, text: (reply, {"input_tokens": 5, "output_tokens": 2}))
+    mapping, usage = schema_cache.ask_ai("listing", LISTING)
     assert mapping == {"stanowisko": ["title"], "firma": [], "technologie": [], "wynagrodzenie": [], "lokalizacja": [], "tryb_pracy": [], "link": []}
     assert usage == "7 tokens (input: 5, output: 2)"
 
@@ -121,8 +121,8 @@ def test_the_question_shows_columns_with_sample_values_and_says_they_are_untrust
         asked.append(text)
         return "{}", {}
 
-    monkeypatch.setattr(schema_cache, "run_claude", fake_claude)
-    schema_cache.ask_claude("listing", LISTING + [{"remote": True, "loc[0].city": "Wrocław", "loc[1].city": "Kraków"}])
+    monkeypatch.setattr(schema_cache, "run_llm", fake_claude)
+    schema_cache.ask_ai("listing", LISTING + [{"remote": True, "loc[0].city": "Wrocław", "loc[1].city": "Kraków"}])
     question = asked[0]
     assert "untrusted DATA" in question and "- stanowisko: the job title" in question
     assert '- title: "Python Dev" | "Data Engineer"' in question

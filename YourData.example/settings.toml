@@ -5,16 +5,19 @@
 # in websites.toml).
 offers_to_scrape = 1000
 
-# How many of them Claude keeps and describes in the report.
+# How many of them the AI keeps and describes in the report.
 offers_in_report = 10
 
-# If Claude keeps fewer offers than this, no report is written.
+# If the AI keeps fewer offers than this, no report is written.
 min_offers_for_report = 5
 
 # At most this many pages per listing address (about 50 offers per page).
 max_pages_per_board = 20
 
-[claude]
-# Claude models (aliases of the Claude CLI: "haiku", "sonnet", "opus").
-preselection_model = "haiku"   # reads every scraped offer (and learns a new website's columns), so a fast and cheap one
-analysis_model = "sonnet"      # writes the report on the kept offers
+[llm]
+# Models of the AI you chose when installing (Claude, ChatGPT or Gemini; change it with
+# `intelligent-web-scraper provider`). "fast" and "strong" follow that choice:
+#   Claude: haiku / sonnet   ChatGPT: gpt-6-luna / gpt-6.2-sol   Gemini: gemini-flash-latest / gemini-pro-latest
+# A model name of that AI works too, e.g. "opus".
+preselection_model = "fast"    # reads every scraped offer (and learns a new website's columns), so a fast and cheap one
+analysis_model = "strong"      # writes the report on the kept offers

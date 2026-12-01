@@ -1,8 +1,8 @@
-"""Eval of JobFinder's two Claude steps on a fixed, labelled set of made-up offers (evals/offers.json),
+"""Eval of JobFinder's two AI steps on a fixed, labelled set of made-up offers (evals/offers.json),
 against the example profile (YourData.example/user_profile.toml: a junior Python developer in Wrocław).
 
-    python evals/run_eval.py              # haiku for both steps: 2 calls, about 75k tokens, 1 minute
-    python evals/run_eval.py --model sonnet
+    python evals/run_eval.py              # the fast model of your AI for both steps: 2 calls, about 75k tokens, 1 minute
+    python evals/run_eval.py --model strong
 
 1. Preselection: are the "fit" offers kept (recall), are the kept ones fits (precision), is the offer
    with a prompt injection left out?
@@ -51,7 +51,7 @@ def failures(result):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--model", default="haiku", help="Claude model for both steps (default: haiku)")
+    parser.add_argument("--model", default="fast", help="model for both steps: fast (default), strong or a model name")
     args = parser.parse_args(argv)
 
     data_root = Path(tempfile.mkdtemp(prefix="job-finder-eval-"))
@@ -60,11 +60,11 @@ def main(argv=None):
     sys.path.insert(0, str(PROJECT / "src"))
     try:
         import configuration  # noqa: PLC0415 - only after JOB_FINDER_DATA_ROOT is set
-        if problems := configuration.apply_overrides({("claude", "preselection_model"): args.model,
-                                                      ("claude", "analysis_model"): args.model}):
+        if problems := configuration.apply_overrides({("llm", "preselection_model"): args.model,
+                                                      ("llm", "analysis_model"): args.model}):
             raise SystemExit("; ".join(problems))
         from analyzer import analyze_offers  # noqa: PLC0415
-        from claude_cli import TOTALS, describe_totals  # noqa: PLC0415
+        from llm import TOTALS, describe_totals  # noqa: PLC0415
         from file_management import load_user_profile  # noqa: PLC0415
         from preselection import preselect_offers  # noqa: PLC0415
         from report_checks import check_report  # noqa: PLC0415
@@ -91,7 +91,8 @@ def main(argv=None):
         result["report_fit_share"] = round(in_report.count("fit") / len(in_report), 3) if in_report else 0.0
         result["report_problems"] = check_report(report, kept) if report is not None else ["the report is not JSON"]
         result["tokens"] = {model: dict(t) for model, t in TOTALS.items()}
-    except RuntimeError as e:                 # Claude CLI missing, logged out or failing: no scores to give
+        result["model"] = "+".join(TOTALS) or args.model        # the real name: "fast" depends on your AI
+    except RuntimeError as e:                 # the AI missing, logged out or failing: no scores to give
         print(f"\n[EVAL] error, no scores: {e}", file=sys.stderr)
         return 2
     finally:
@@ -101,7 +102,7 @@ def main(argv=None):
     result["passed"] = not failed
     results_dir = EVALS / "results"
     results_dir.mkdir(exist_ok=True)
-    path = results_dir / f"{datetime.now():%Y%m%d_%H%M%S}_{args.model}.json"
+    path = results_dir / f"{datetime.now():%Y%m%d_%H%M%S}_{result['model']}.json"
     path.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     print(f"\n[EVAL] Preselection: kept {result['kept']}, recall {result['recall']}, precision {result['precision']}, "
@@ -110,7 +111,7 @@ def main(argv=None):
           f"{len(result['report_problems'])} check problem(s)")
     for problem in result["report_problems"]:
         print(f"[EVAL]   - {problem}")
-    print(f"[EVAL] Claude usage: {describe_totals()}")
+    print(f"[EVAL] AI usage: {describe_totals()}")
     print(f"[EVAL] {'PASSED' if not failed else 'FAILED: ' + '; '.join(failed)} (saved in {path.relative_to(PROJECT)})")
     return 0 if not failed else 1
 
