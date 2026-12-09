@@ -115,6 +115,25 @@ problem is printed as a `[WARNING] Report check: ...`:
 - salary amounts that are not in the offer;
 - a match percentage that is out of range or out of order.
 
+## Localhost Config & Filter UI (`job-finder --web`)
+
+Open the built-in, zero-dependency Python localhost studio to view and modify every config value in `YourData/settings.toml`, `YourData/websites.toml`, and `YourData/user_profile.toml`, toggle criteria between **Preference** and **Mandatory** modes, manage search presets, browse reports, and dry-run your filters before spending any LLM tokens:
+
+```sh
+job-finder --web               # opens http://127.0.0.1:8765
+job-finder web --port 8765     # alias
+job-finder-web --no-browser    # standalone entry point
+```
+
+### 2-Mode Criteria (`preference` vs `mandatory`) & Pre-LLM Cost Optimization
+
+Every criterion (`stanowisko`, `technologie`, `wynagrodzenie`, `lokalizacja`, `tryb_pracy`, `preferencje`, plus structured filters `seniority`, `contract_types`, `required_keywords`, `excluded_keywords`, `excluded_companies`) can be toggled between two modes in the Web UI or in `YourData/user_profile.toml`:
+
+- **`preference` (default)**: awards weighted points when matched; if an offer omits that field, it is **not** rejected and the LLM decides the points. Existing `user_profile.toml` files without `[criteria.*]` default to `preference` everywhere (100% backwards compatible).
+- **`mandatory`**: evaluated deterministically in Python **before** any LLM call. Any offer failing a mandatory criterion — **including offers with a missing/empty value for that mandatory field** — is rejected immediately with zero LLM tokens spent on it.
+
+Before LLM preselection, JobFinder also collapses cross-board duplicate listings (same company, title, location, and work mode across boards) and serializes preselection batches compactly (omitting empty keys).
+
 ## Settings
 
 Your search is in `YourData/settings.toml` (each value is explained in the file). Every setting also
@@ -223,7 +242,12 @@ each keeping its best 10. The survivors go to a final round that picks the 10 fo
 | `src/WebScrappers/web_scrapper.py` | Runs IntelligentWebScraper on every website's listing pages and offer pages, and turns its rows into offers |
 | `src/listing_finder.py` | Finds a website's listing pages from its links (with the AI), kept in `schema_cache.json` |
 | `src/schema_cache.py` | Which column of each website is what: learned once with the AI, kept in `schema_cache.json` |
-| `src/preselection.py` | Step 3 |
+| `src/preselection.py` | Step 3 (cross-board dedup + algorithmic mandatory filter + AI batch preselection) |
+| `src/criteria_engine.py` | 2-mode (`preference` vs `mandatory`) deterministic filter & scoring engine |
+| `src/cost_optimizer.py` | Cross-board dedup, compact LLM serialization, description trimming, token estimator |
+| `src/config_store.py` | Atomic TOML config reader/writer, validator, search presets, and reports store |
+| `src/web_ui.py` | 100% Python-stdlib localhost Config & Filter Studio (`http://127.0.0.1:8765`) |
+| `UX_PROPOSALS.md` | Shipped UX improvements and prioritized proposals for next search & UX features |
 | `src/analyzer.py` | Step 5 |
 | `src/llm.py` | Calls the AI, through `intelligent-web-scraper ask` |
 | `src/configuration.py` | Reads and checks `YourData/settings.toml`; technical settings |

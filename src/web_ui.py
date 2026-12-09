@@ -113,6 +113,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
     padding: 8px 14px; font-weight: 500; transition: all 0.15s ease;
   }
   button:hover { border-color: var(--accent); }
+  button:disabled { opacity: 0.42; cursor: not-allowed; }
+  button:disabled:hover { border-color: var(--border); filter: none; }
   button.primary {
     background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600;
   }
@@ -334,7 +336,12 @@ HTML_PAGE = r"""<!DOCTYPE html>
           <h2 class="card-title">Algorithmic Pre-LLM Filter Dry-Run (evals/offers.json — 37 offers)</h2>
           <div class="card-sub">Tests your current unsaved Preference vs Mandatory settings deterministically with 0 LLM calls.</div>
         </div>
-        <button type="button" class="primary sm" id="btn-run-sim-2">Refresh Simulation</button>
+        <div class="row" style="margin-top:0;">
+          <button type="button" class="sm active" id="sim-filter-all">All</button>
+          <button type="button" class="sm" id="sim-filter-kept">Kept</button>
+          <button type="button" class="sm" id="sim-filter-rejected">Rejected</button>
+          <button type="button" class="primary sm" id="btn-run-sim-2">Refresh Simulation</button>
+        </div>
       </div>
       <div style="overflow-x:auto;">
         <table>
@@ -674,7 +681,7 @@ function renderSettingsAndWebsites() {
   const qb = document.getElementById("quick-boards");
   qb.innerHTML = QUICK_BOARDS.map(b => {
     const exists = state.websites.includes(b);
-    return `<button type="button" class="sm" data-quick-board="${b}" ${exists ? "disabled" : ""}>+ ${b}</button>`;
+    return `<button type="button" class="sm" data-quick-board="${b}" ${exists ? "disabled" : ""}>${exists ? "✓" : "+"} ${b}</button>`;
   }).join("");
   qb.querySelectorAll("[data-quick-board]").forEach(btn => {
     btn.addEventListener("click", () => {
@@ -688,12 +695,19 @@ function renderSettingsAndWebsites() {
   });
 }
 
+function updateDeletePresetState() {
+  const name = document.getElementById("preset-select").value;
+  const preset = state.presets[name];
+  document.getElementById("btn-delete-preset").disabled = !(preset && preset.custom);
+}
+
 function renderPresets() {
   const sel = document.getElementById("preset-select");
   sel.innerHTML = Object.entries(state.presets).map(([name, info]) => {
     const tag = info.custom ? " [Custom]" : "";
     return `<option value="${escapeHtml(name)}">${escapeHtml(name + tag)}</option>`;
   }).join("");
+  updateDeletePresetState();
 }
 
 function renderReports() {
@@ -764,23 +778,30 @@ async function saveConfig() {
   return true;
 }
 
-async function runSimulation() {
-  const res = await fetch("/api/preview", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ profile: state.profile }),
+let simItemsCache = [];
+let simFilterMode = "all";
+
+function renderSimTable() {
+  const keptCount = simItemsCache.filter(x => x.accepted).length;
+  const rejCount = simItemsCache.length - keptCount;
+  document.getElementById("sim-filter-all").textContent = `All (${simItemsCache.length})`;
+  document.getElementById("sim-filter-kept").textContent = `Kept (${keptCount})`;
+  document.getElementById("sim-filter-rejected").textContent = `Rejected (${rejCount})`;
+  ["all", "kept", "rejected"].forEach(m => {
+    const b = document.getElementById("sim-filter-" + m);
+    b.style.borderColor = simFilterMode === m ? "var(--accent)" : "";
+    b.style.background = simFilterMode === m ? "var(--accent-soft)" : "";
   });
-  if (!res.ok) return;
-  const data = await res.json();
-  const s = data.savings;
-  document.getElementById("sim-stats").innerHTML = `
-    <div class="stat"><div class="stat-val" style="color:var(--ok);">${s.sent_to_llm} / ${s.total_offers}</div><div class="stat-lbl">Offers sent to LLM</div></div>
-    <div class="stat"><div class="stat-val" style="color:var(--mandatory);">${s.mandatory_rejected}</div><div class="stat-lbl">Rejected algorithmically (0 LLM tokens)</div></div>
-    <div class="stat"><div class="stat-val">${s.baseline_est_tokens} &rarr; ${s.optimized_est_tokens}</div><div class="stat-lbl">Est. preselection tokens</div></div>
-    <div class="stat"><div class="stat-val" style="color:var(--accent);">${s.savings_pct}%</div><div class="stat-lbl">Est. pre-LLM token savings</div></div>
-  `;
+
+  const sorted = [...simItemsCache].sort((a, b) => {
+    if (a.accepted !== b.accepted) return a.accepted ? -1 : 1;
+    return (b.preference_points || 0) - (a.preference_points || 0);
+  });
+  const visible = sorted.filter(item =>
+    simFilterMode === "all" ? true : (simFilterMode === "kept" ? item.accepted : !item.accepted)
+  );
   const tbody = document.getElementById("sim-table-body");
-  tbody.innerHTML = data.items.map(item => {
+  tbody.innerHTML = visible.map(item => {
     const badge = item.accepted
       ? `<span class="badge badge-keep">KEPT</span>`
       : `<span class="badge badge-rej">REJECTED</span>`;
@@ -798,6 +819,25 @@ async function runSimulation() {
       <td>${details}</td>
     </tr>`;
   }).join("");
+}
+
+async function runSimulation() {
+  const res = await fetch("/api/preview", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ profile: state.profile }),
+  });
+  if (!res.ok) return;
+  const data = await res.json();
+  const s = data.savings;
+  document.getElementById("sim-stats").innerHTML = `
+    <div class="stat"><div class="stat-val" style="color:var(--ok);">${s.sent_to_llm} / ${s.total_offers}</div><div class="stat-lbl">Offers sent to LLM</div></div>
+    <div class="stat"><div class="stat-val" style="color:var(--mandatory);">${s.mandatory_rejected}</div><div class="stat-lbl">Rejected algorithmically (0 LLM tokens)</div></div>
+    <div class="stat"><div class="stat-val">${s.baseline_est_tokens} &rarr; ${s.optimized_est_tokens}</div><div class="stat-lbl">Est. preselection tokens</div></div>
+    <div class="stat"><div class="stat-val" style="color:var(--accent);">${s.savings_pct}%</div><div class="stat-lbl">Est. pre-LLM token savings</div></div>
+  `;
+  simItemsCache = data.items || [];
+  renderSimTable();
 }
 
 function activateTab(name) {
@@ -832,6 +872,10 @@ document.getElementById("btn-save").addEventListener("click", saveConfig);
 document.getElementById("btn-reload").addEventListener("click", loadConfig);
 document.getElementById("btn-simulate").addEventListener("click", () => { activateTab("simulator"); runSimulation(); });
 document.getElementById("btn-run-sim-2").addEventListener("click", runSimulation);
+document.getElementById("preset-select").addEventListener("change", updateDeletePresetState);
+document.getElementById("sim-filter-all").addEventListener("click", () => { simFilterMode = "all"; renderSimTable(); });
+document.getElementById("sim-filter-kept").addEventListener("click", () => { simFilterMode = "kept"; renderSimTable(); });
+document.getElementById("sim-filter-rejected").addEventListener("click", () => { simFilterMode = "rejected"; renderSimTable(); });
 
 document.getElementById("btn-apply-preset").addEventListener("click", () => {
   const name = document.getElementById("preset-select").value;
