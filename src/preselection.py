@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import json
 
+from criteria_engine import describe_criteria_for_llm, filter_offers
 from llm import LLMError, describe_usage, extract_json, run_llm
 from configuration import PRESELECTION_BATCH, PRESELECTION_MODEL, PRESELECTION_WORKERS, SUMMARIZE_MAX_COUNT
 from timing import Stopwatch
@@ -22,11 +23,12 @@ def pick(offers, profile, label):
     """One AI call: the best offers of this batch, best first. label names the batch in the log."""
     watch = Stopwatch()
     numbered = {i: {k: offer[k] for k in OFFER_FIELDS} for i, offer in enumerate(offers, 1)}
-    stdin_text = "\n\n".join([
-        INSTRUCTIONS.format(count=SUMMARIZE_MAX_COUNT),
-        "CANDIDATE PROFILE:\n" + json.dumps(profile, ensure_ascii=False),
-        "OFFERS:\n" + "\n".join(f"{i}. {json.dumps(o, ensure_ascii=False)}" for i, o in numbered.items()),
-    ])
+    sections = [INSTRUCTIONS.format(count=SUMMARIZE_MAX_COUNT)]
+    if isinstance(profile, dict) and (profile.get("criteria") or profile.get("search_filters")):
+        sections.append("CRITERIA POLICY:\n" + describe_criteria_for_llm(profile))
+    sections.append("CANDIDATE PROFILE:\n" + json.dumps(profile, ensure_ascii=False))
+    sections.append("OFFERS:\n" + "\n".join(f"{i}. {json.dumps(o, ensure_ascii=False)}" for i, o in numbered.items()))
+    stdin_text = "\n\n".join(sections)
     reply, usage = run_llm(PRESELECTION_MODEL, stdin_text)
     took = f"{watch}, {describe_usage(usage)}"
 
@@ -75,8 +77,17 @@ def preselect(offers, profile, round_number=1):
 
 
 def preselect_offers(offers, profile):
-    print(f"[INFO] Preselecting the {SUMMARIZE_MAX_COUNT} offers closest to your profile with the AI ({PRESELECTION_MODEL})...")
+    """Algorithmically reject mandatory-failing offers first, then preselect survivors with the AI."""
     watch = Stopwatch()
-    picked = preselect(offers, profile)
+    report = filter_offers(offers, profile)
+    if report.rejected:
+        breakdown = ", ".join(f"{k}: {v}" for k, v in sorted(report.rejection_counts.items()))
+        print(f"[INFO] Algorithmic pre-filter: kept {len(report.kept)}/{len(offers)} offers "
+              f"(rejected {len(report.rejected)} before LLM: {breakdown})")
+    if not report.kept:
+        print(f"[INFO] Preselection kept 0/{len(offers)} offers in {watch} (0 AI calls)")
+        return []
+    print(f"[INFO] Preselecting the {SUMMARIZE_MAX_COUNT} offers closest to your profile with the AI ({PRESELECTION_MODEL})...")
+    picked = preselect(report.kept, profile)
     print(f"[INFO] Preselection kept {len(picked)}/{len(offers)} offers in {watch}")
     return picked

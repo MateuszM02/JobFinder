@@ -3,6 +3,7 @@ import json
 import tomllib
 
 from configuration import OFFERS_DIR, USER_PROFILE, OFFERS_MAX_COUNT, SUMMARIZE_MAX_COUNT, OFFSET
+from criteria_engine import validate_criteria_config
 
 
 def load_from_file(filename) -> str:
@@ -40,6 +41,7 @@ def load_user_profile():
         found.append(f'technologie must be a list, e.g. technologie = ["Python", "SQL"] (it is {technologies!r})')
     else:
         data["technologie"] = [t.strip() for t in technologies if t.strip()]
+    found += validate_criteria_config(data)
     if found:
         raise SystemExit(f"{USER_PROFILE} needs fixing (see YourData.example/user_profile.toml):\n"
                          + "\n".join(f"  - {p}" for p in found))
