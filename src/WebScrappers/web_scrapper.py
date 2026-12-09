@@ -10,7 +10,7 @@ import re
 import shutil
 import subprocess
 import tempfile
-from urllib.parse import quote
+from urllib.parse import quote, unquote, urlsplit
 
 import configuration as config
 from configuration import DESCRIPTION_TIMEOUT, DESCRIPTION_WORKERS, SCRAPER_COMMAND, SCRAPER_TIMEOUT
@@ -179,12 +179,22 @@ def fetch_jobs(profile, fetch=fetch_website):
     return offers
 
 
+def _norm_url(url):
+    """Canonical URL for equality checks across percent-encoding, case, and trailing slashes."""
+    if not isinstance(url, str) or not url.strip():
+        return ""
+    parts = urlsplit(unquote(url.strip()))
+    path = parts.path.rstrip("/")
+    return f"{parts.scheme.lower()}://{parts.netloc.lower()}{path}" + (f"?{parts.query}" if parts.query else "")
+
+
 def record_about(records, offer):
     """The record of an offer page that is about this offer: the same address, else one naming its job
     title; None when the page's data is about other offers (e.g. a list of similar offers)."""
-    title = offer["stanowisko"].casefold()
-    same_page = [r for r in records if r.get("url") == offer["link"]]
-    named = [r for r in records if any(isinstance(v, str) and title in v.casefold() for v in r.values())]
+    target_url = _norm_url(offer.get("link"))
+    same_page = [r for r in records if target_url and _norm_url(r.get("url")) == target_url]
+    title = (offer.get("stanowisko") or "").strip().casefold()
+    named = [r for r in records if title and any(isinstance(v, str) and title in v.casefold() for v in r.values())]
     return (same_page or named or [None])[0]
 
 

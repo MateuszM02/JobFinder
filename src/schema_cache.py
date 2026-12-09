@@ -20,7 +20,9 @@ the description). Columns of numbered lists ("jobLocation[0]...", "jobLocation[1
 "jobLocation[]...".
 """
 import json
+import os
 import re
+import tempfile
 import threading
 
 from llm import describe_usage, extract_json, run_llm
@@ -83,7 +85,7 @@ def column_values(record, column):
     column's own name ("remote"); false, empty and missing give nothing."""
     found = []
     for name, value in record.items():
-        if column_name(name) != column or value in (None, "", False):
+        if column_name(name) != column or value is None or value == "" or value is False:
             continue
         if value is True:
             text = column.rsplit(".", 1)[-1]
@@ -120,7 +122,18 @@ def load_cache():
 
 def save_cache(cache):
     SCHEMA_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    SCHEMA_CACHE_FILE.write_text(json.dumps(cache, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    payload = json.dumps(cache, ensure_ascii=False, indent=2) + "\n"
+    fd, tmp_name = tempfile.mkstemp(prefix=".schema_cache_", suffix=".tmp", dir=SCHEMA_CACHE_FILE.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(payload)
+        os.replace(tmp_name, SCHEMA_CACHE_FILE)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
 
 
 def _samples(records, column, limit=3):

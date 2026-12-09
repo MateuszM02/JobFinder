@@ -18,7 +18,7 @@ def step(number, text):
 
 def full_pipeline():
     from analyzer import analyze_offers  # noqa: PLC0415
-    from llm import describe_totals  # noqa: PLC0415
+    from llm import describe_totals, reset_totals  # noqa: PLC0415
     from file_management import load_user_profile, save_output  # noqa: PLC0415
     from preselection import preselect_offers  # noqa: PLC0415
     from report_checks import check_report  # noqa: PLC0415
@@ -26,6 +26,7 @@ def full_pipeline():
 
     global _RUN
     _RUN = Stopwatch()
+    reset_totals()
 
     # 1. Profil i ustawienia (najpierw, żeby błąd w nich nie czekał na pobranie ofert)
     step(1, f"Reading your profile ({config.USER_PROFILE.parent.name}/{config.USER_PROFILE.name}), settings and websites")

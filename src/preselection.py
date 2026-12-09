@@ -34,7 +34,10 @@ def pick(offers, profile, label):
     if not isinstance(numbers, list):
         print(f"[WARNING] Preselection {label}: the reply had no list of offers ({took}): {reply[:200]}")
         return []
-    picked = dict.fromkeys(n for n in numbers if isinstance(n, int) and n in numbered)  # keeps order, drops repeats
+    picked = dict.fromkeys(
+        n for n in numbers
+        if isinstance(n, int) and not isinstance(n, bool) and n in numbered
+    )  # keeps order, drops repeats and booleans
     kept = [offers[n - 1] for n in picked][:SUMMARIZE_MAX_COUNT]
     print(f"[INFO] Preselection {label}: kept {len(kept)} of {len(offers)} offers ({took})")
     return kept
@@ -43,6 +46,8 @@ def pick(offers, profile, label):
 def preselect(offers, profile, round_number=1):
     """Batches of PRESELECTION_BATCH offers each give their best ones; the best of those go to the next
     round, until one batch is left, whose best are the result."""
+    if not offers:
+        return []
     if len(offers) <= PRESELECTION_BATCH:
         label = "final round" if round_number > 1 else "(one batch)"
         print(f"[INFO] Preselection {label}: the AI picks the best {SUMMARIZE_MAX_COUNT} of {len(offers)} offers...")

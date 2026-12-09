@@ -1,15 +1,29 @@
 import json
 
+import configuration as config
 from llm import describe_usage, extract_json, run_llm
-from configuration import ANALYSIS_MODEL, SYSTEM_PROMPT
 from file_management import load_from_file
 from timing import Stopwatch
 
 
-def analyze_offers(offers, user_profile):
-    system_prompt = load_from_file(SYSTEM_PROMPT)
+def _render_analysis_prompt(base_prompt: str, max_offers: int, min_offers: int) -> str:
+    """Apply configured report size limits to jobFinderPrompt.md (which otherwise hardcodes 5)."""
+    rendered = base_prompt
+    rendered = rendered.replace("maksymalnie 5 najlepiej dopasowanych", f"maksymalnie {max_offers} najlepiej dopasowanych")
+    rendered = rendered.replace("wybierz top 5.", f"wybierz top {max_offers}.")
+    rendered = rendered.replace("mniej niż 5 sensownych ofert", f"mniej niż {min_offers} sensownych ofert")
+    return rendered
 
-    print(f"[INFO] The AI ({ANALYSIS_MODEL}) is ranking and describing {len(offers)} offers (usually 30-60 s)...")
+
+def analyze_offers(offers, user_profile):
+    system_prompt = _render_analysis_prompt(
+        load_from_file(config.SYSTEM_PROMPT),
+        config.SUMMARIZE_MAX_COUNT,
+        config.ANALYSIS_THRESHOLD,
+    )
+    model = config.ANALYSIS_MODEL
+
+    print(f"[INFO] The AI ({model}) is ranking and describing {len(offers)} offers (usually 30-60 s)...")
     watch = Stopwatch()
 
     stdin_text = "\n\n".join([
@@ -18,7 +32,7 @@ def analyze_offers(offers, user_profile):
         "Puste pole oznacza, że ogłoszenie go nie podało: zostaw je puste, niczego nie zgaduj.",
         "DANE:\n" + json.dumps({"user_profile": user_profile, "offers": offers}, ensure_ascii=False),
     ])
-    reply, usage = run_llm(ANALYSIS_MODEL, stdin_text)
+    reply, usage = run_llm(model, stdin_text)
 
     print(f"[INFO] AI analysis of {len(offers)} offers done in {watch}, used {describe_usage(usage)}")
 

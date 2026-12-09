@@ -133,8 +133,11 @@ def find_listings(site, profile, read=read_links, ask=ask_ai, avoid=()):
                 continue
             read_pages.append(page)
             for link in found:
-                if host(link["url"]) == site and link["url"] not in avoid:
-                    links.setdefault(link["url"], link.get("text") or "")
+                if not isinstance(link, dict):
+                    continue
+                link_url = link.get("url")
+                if isinstance(link_url, str) and host(link_url) == site and link_url not in avoid:
+                    links.setdefault(link_url, link.get("text") or "")
         if not read_pages:
             raise ListingError(f"{site}: none of its pages could be read")
 

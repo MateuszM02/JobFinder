@@ -67,8 +67,16 @@ def extract_json(text):
 
 
 def _tokens(usage):
-    tokens_in = sum(usage.get(k, 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
-    return tokens_in, usage.get("output_tokens", 0)
+    if not isinstance(usage, dict):
+        return 0, 0
+    tokens_in = sum((usage.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+    return tokens_in, (usage.get("output_tokens") or 0)
+
+
+def reset_totals():
+    """Clear accumulated token totals (call at the start of a new pipeline run)."""
+    with _TOTALS_LOCK:
+        TOTALS.clear()
 
 
 def describe_usage(usage):

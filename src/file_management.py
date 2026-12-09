@@ -38,6 +38,8 @@ def load_user_profile():
     technologies = data.get("technologie", [])
     if not isinstance(technologies, list) or not all(isinstance(t, str) for t in technologies):
         found.append(f'technologie must be a list, e.g. technologie = ["Python", "SQL"] (it is {technologies!r})')
+    else:
+        data["technologie"] = [t.strip() for t in technologies if t.strip()]
     if found:
         raise SystemExit(f"{USER_PROFILE} needs fixing (see YourData.example/user_profile.toml):\n"
                          + "\n".join(f"  - {p}" for p in found))
@@ -51,34 +53,48 @@ def generate_report_filename():
     return OFFERS_DIR / f"best_offers_{OFFERS_MAX_COUNT}_{SUMMARIZE_MAX_COUNT}_{OFFSET}_{timestamp}.txt"
 
 
+def _as_str_list(value):
+    if isinstance(value, list):
+        return [str(v) for v in value if v is not None and str(v).strip()]
+    if isinstance(value, str) and value.strip():
+        return [value.strip()]
+    return []
+
+
 def json_to_human_report(data):
     lines = []
 
-    raport = data.get("raport", [])
-    info = data.get("informacja_o_mniejszej_liczbie_ofert")
+    raport = data.get("raport") if isinstance(data, dict) else []
+    if not isinstance(raport, list):
+        raport = []
+    info = data.get("informacja_o_mniejszej_liczbie_ofert") if isinstance(data, dict) else None
 
     for offer in raport:
+        if not isinstance(offer, dict):
+            continue
         miejsce = offer.get("miejsce")
-        firma = offer.get("firma", "")
-        stanowisko = offer.get("stanowisko", "")
-        szczegoly = offer.get("szczegoly", {})
-        streszczenie = offer.get("streszczenie_opisu", "")
-        dopasowanie = offer.get("dopasowanie_procent", "")
-        dop_szcz = offer.get("dopasowanie_szczegoly", {})
-        zalety = offer.get("zalety", [])
-        wady = offer.get("wady_ryzyka", [])
-        uwagi = offer.get("uwagi_koncowe", "")
+        firma = offer.get("firma") or ""
+        stanowisko = offer.get("stanowisko") or ""
+        szczegoly = offer.get("szczegoly") if isinstance(offer.get("szczegoly"), dict) else {}
+        streszczenie = offer.get("streszczenie_opisu") or ""
+        dopasowanie = offer.get("dopasowanie_procent")
+        if dopasowanie is None:
+            dopasowanie = ""
+        dop_szcz = offer.get("dopasowanie_szczegoly") if isinstance(offer.get("dopasowanie_szczegoly"), dict) else {}
+        zalety = _as_str_list(offer.get("zalety"))
+        wady = _as_str_list(offer.get("wady_ryzyka"))
+        uwagi = offer.get("uwagi_koncowe") or ""
 
         lines.append(f"[{miejsce}]")
         lines.append(f"- Firma: {firma}")
         lines.append(f"- Stanowisko: {stanowisko}")
         lines.append("")
         lines.append("Szczegóły:")
-        lines.append(f"- Wynagrodzenie: {szczegoly.get('wynagrodzenie', '')}")
-        lines.append(f"- Technologie: {', '.join(szczegoly.get('technologie', []))}")
-        lines.append(f"- Lokalizacja: {szczegoly.get('lokalizacja', '')}")
-        lines.append(f"- Tryb pracy: {szczegoly.get('tryb_pracy', '')}")
-        lines.append(f"- Link: {szczegoly.get('link', '')}")
+        lines.append(f"- Wynagrodzenie: {szczegoly.get('wynagrodzenie') or ''}")
+        lines.append(f"- Technologie: {', '.join(_as_str_list(szczegoly.get('technologie')))}")
+        lines.append(f"- Lokalizacja: {szczegoly.get('lokalizacja') or ''}")
+        lines.append(f"- Tryb pracy: {szczegoly.get('tryb_pracy') or ''}")
+        lines.append(f"- Link: {szczegoly.get('link') or ''}")
         lines.append("")
 
         lines.append("Streszczenie opisu:")
@@ -86,11 +102,11 @@ def json_to_human_report(data):
         lines.append("")
 
         lines.append(f"Dopasowanie do preferencji - {dopasowanie}%:" if dopasowanie != "" else "Dopasowanie do preferencji:")
-        lines.append(f"- Technologie: {dop_szcz.get('technologie', '')}")
-        lines.append(f"- Poziom doświadczenia: {dop_szcz.get('poziom_doswiadczenia', '')}")
-        lines.append(f"- Wynagrodzenie: {dop_szcz.get('wynagrodzenie', '')}")
-        lines.append(f"- Lokalizacja / tryb pracy: {dop_szcz.get('lokalizacja_tryb_pracy', '')}")
-        lines.append(f"- Preferencje dodatkowe: {dop_szcz.get('preferencje_dodatkowe', '')}")
+        lines.append(f"- Technologie: {dop_szcz.get('technologie') or ''}")
+        lines.append(f"- Poziom doświadczenia: {dop_szcz.get('poziom_doswiadczenia') or ''}")
+        lines.append(f"- Wynagrodzenie: {dop_szcz.get('wynagrodzenie') or ''}")
+        lines.append(f"- Lokalizacja / tryb pracy: {dop_szcz.get('lokalizacja_tryb_pracy') or ''}")
+        lines.append(f"- Preferencje dodatkowe: {dop_szcz.get('preferencje_dodatkowe') or ''}")
         lines.append("")
 
         lines.append("Zalety:")
@@ -108,7 +124,7 @@ def json_to_human_report(data):
         lines.append("\n")
 
     if info:
-        lines.append(info)
+        lines.append(str(info))
 
     return "\n".join(lines)
 
@@ -118,9 +134,12 @@ def save_output(text: str):
 
     try:
         data = json.loads(text)
+    except json.JSONDecodeError:
+        data = None
+    if isinstance(data, dict):
         human = json_to_human_report(data)  # ← konwersja JSON → raport
         dynamic_path.write_text(human, encoding="utf-8")
-    except json.JSONDecodeError:
+    else:
         print("[WARNING] The report is not JSON, so it is saved as the AI wrote it")
         dynamic_path.write_text(text, encoding="utf-8")
 

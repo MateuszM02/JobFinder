@@ -67,6 +67,8 @@ def problems(settings):
 
 def host(url):
     """The website a page belongs to, without "www." or anything after the domain: "justjoin.it"."""
+    if not isinstance(url, str) or not url.strip():
+        return ""
     name = (urlsplit(url).hostname or "").lower()
     return name.removeprefix("www.")
 

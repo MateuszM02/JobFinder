@@ -1,5 +1,6 @@
 """Checks of the AI's report against the offers it was given: JobFinder promises that nothing is made up
 or guessed, so every report is checked before it is saved (and by evals/run_eval.py)."""
+import math
 import re
 
 REQUIRED = ("miejsce", "id", "firma", "stanowisko", "szczegoly", "dopasowanie_procent", "zalety", "wady_ryzyka")
@@ -41,9 +42,20 @@ def check_report(report, offers):
         if offer.get("wynagrodzenie") and (extra := amounts(str(details.get("wynagrodzenie") or "")) - amounts(offer["wynagrodzenie"])):
             problems.append(f"{name}: salary amounts {sorted(extra)} are not in the offer ({offer['wynagrodzenie']!r})")
         percent = item.get("dopasowanie_procent")
-        if isinstance(percent, str) and percent.strip().rstrip("%").isdigit():
-            percent = int(percent.strip().rstrip("%"))
-        if not isinstance(percent, (int, float)) or isinstance(percent, bool) or not 0 <= percent <= 100:
+        if isinstance(percent, str):
+            raw_pct = percent.strip().rstrip("%").strip()
+            try:
+                parsed = float(raw_pct)
+            except ValueError:
+                parsed = None
+            if parsed is not None and math.isfinite(parsed):
+                percent = int(parsed) if parsed.is_integer() else parsed
+        if (
+            not isinstance(percent, (int, float))
+            or isinstance(percent, bool)
+            or not math.isfinite(percent)
+            or not 0 <= percent <= 100
+        ):
             problems.append(f"{name}: dopasowanie_procent {item.get('dopasowanie_procent')!r} is not a number from 0 to 100")
         else:
             if previous is not None and percent > previous:
