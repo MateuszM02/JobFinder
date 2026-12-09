@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+import cost_optimizer
 import criteria_engine
 import file_management
 import preselection
@@ -259,3 +260,51 @@ def test_criteria_validation_catches_invalid_config_and_load_user_profile_reject
     monkeypatch.setattr(file_management, "USER_PROFILE", p)
     with pytest.raises(SystemExit, match="mode must be 'preference' or 'mandatory'"):
         file_management.load_user_profile()
+
+
+# ------------------------------------------------------------------ Bonus cost & token optimizations
+
+
+def test_cross_board_deduplication_keeps_richer_offer_and_preserves_nameless_offers():
+    a = _offer(id="https://bulldogjob.pl/1", link="https://bulldogjob.pl/1", wynagrodzenie="")
+    b = _offer(id="https://justjoin.it/1", link="https://justjoin.it/1", wynagrodzenie="9 000 - 11 000 PLN")
+    nameless_1 = _offer(id="https://x.pl/n1", link="https://x.pl/n1", firma="")
+    nameless_2 = _offer(id="https://x.pl/n2", link="https://x.pl/n2", firma="")
+
+    deduped, dropped = cost_optimizer.deduplicate_offers([a, b, nameless_1, nameless_2])
+    assert dropped == 1
+    assert len(deduped) == 3
+    assert deduped[0]["wynagrodzenie"] == "9 000 - 11 000 PLN"
+
+
+def test_compact_serialization_and_description_trimming_reduce_payload_size():
+    offer = _offer(wynagrodzenie="", lokalizacja="", technologie=[])
+    compact = cost_optimizer.compact_offer_for_preselection(offer)
+    assert "wynagrodzenie" not in compact and "lokalizacja" not in compact and "technologie" not in compact
+    assert compact["stanowisko"] == "Junior Python Developer"
+
+    bloated = "Line 1   with   spaces\n\n\n\n" + ("A" * 7000)
+    cleaned = cost_optimizer.clean_description(bloated, max_chars=200)
+    assert "   " not in cleaned and "\n\n\n" not in cleaned
+    assert len(cleaned) <= 210 and cleaned.endswith("[…]")
+
+
+def test_pipeline_token_savings_measured_for_preference_only_and_mandatory_modes():
+    eval_offers = _load_eval_offers()
+
+    # Even in preference-only mode (0 offers rejected), compact JSON shrinks payload measurably
+    pref_stats = cost_optimizer.estimate_pipeline_savings(eval_offers, _base_profile())
+    assert pref_stats["mandatory_rejected"] == 0
+    assert pref_stats["optimized_chars"] < pref_stats["baseline_chars"]
+
+    # With mandatory filters, payload shrinks dramatically because rejected offers never reach LLM
+    mand_profile = _base_profile(criteria={
+        "stanowisko": {"mode": "mandatory"},
+        "technologie": {"mode": "mandatory"},
+        "tryb_pracy": {"mode": "mandatory"},
+    })
+    mand_stats = cost_optimizer.estimate_pipeline_savings(eval_offers, mand_profile)
+    assert mand_stats["mandatory_rejected"] == 29
+    assert mand_stats["sent_to_llm"] == 8
+    assert mand_stats["optimized_est_tokens"] < mand_stats["baseline_est_tokens"]
+    assert mand_stats["savings_pct"] > 70.0

@@ -1,6 +1,7 @@
 import json
 
 import configuration as config
+from cost_optimizer import compact_json, prepare_offers_for_analysis
 from criteria_engine import describe_criteria_for_llm
 from llm import describe_usage, extract_json, run_llm
 from file_management import load_from_file
@@ -34,7 +35,7 @@ def analyze_offers(offers, user_profile):
     ]
     if isinstance(user_profile, dict) and (user_profile.get("criteria") or user_profile.get("search_filters")):
         parts.append("POLITYKA KRYTERIÓW I WAG:\n" + describe_criteria_for_llm(user_profile))
-    parts.append("DANE:\n" + json.dumps({"user_profile": user_profile, "offers": offers}, ensure_ascii=False))
+    parts.append("DANE:\n" + compact_json({"user_profile": user_profile, "offers": prepare_offers_for_analysis(offers)}))
     stdin_text = "\n\n".join(parts)
     reply, usage = run_llm(model, stdin_text)
 
