@@ -912,6 +912,7 @@ document.getElementById("btn-save-preset").addEventListener("click", async () =>
   document.getElementById("new-preset-name").value = "";
   renderPresets();
   document.getElementById("preset-select").value = name;
+  updateDeletePresetState();
   showBanner(`Saved custom preset "${name}".`, "ok");
 });
 

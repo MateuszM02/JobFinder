@@ -152,3 +152,23 @@ def test_cli_web_flag_and_alias_invoke_web_ui(monkeypatch):
     assert cli.main(["--web", "--port", "9001", "--no-browser"]) == 0
     assert cli.main(["web", "--port", "9002", "--no-browser"]) == 0
     assert calls == [("127.0.0.1", 9001, False), ("127.0.0.1", 9002, False)]
+
+
+def test_verifier_edge_cases_null_byte_report_and_quadruple_quotes_in_preferences(isolated_data_root):
+    # Null byte in report name returns 404 cleanly (never raises ValueError)
+    st, _, _ = _call("GET", "/api/reports/foo%00bar.txt")
+    assert st == 404
+
+    # Multiline preferencje containing 4+ consecutive double quotes round-trips through TOML cleanly
+    _, _, body = _call("GET", "/api/config")
+    bundle = json.loads(body)
+    tricky = 'Line 1\nQuotes """" here and trailing"'
+    bundle["profile"]["preferencje"] = tricky
+    put_st, _, put_body = _call("PUT", "/api/config", body={
+        "settings": bundle["settings"],
+        "websites": bundle["websites"],
+        "profile": bundle["profile"],
+    })
+    assert put_st == 200, put_body
+    _, _, reloaded = _call("GET", "/api/config")
+    assert json.loads(reloaded)["profile"]["preferencje"] == tricky

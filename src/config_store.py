@@ -106,9 +106,9 @@ def _toml_str(value: str) -> str:
 
 def _toml_multiline_or_str(value: str) -> str:
     text = str(value)
-    if "\n" not in text:
+    if "\n" not in text or '"""' in text or text.endswith('"'):
         return _toml_str(text)
-    escaped = text.replace("\\", "\\\\").replace('"""', '\\"""')
+    escaped = text.replace("\\", "\\\\")
     return f'"""\n{escaped}\n"""'
 
 
@@ -416,10 +416,10 @@ def list_reports() -> list[dict]:
 
 
 def read_report(filename: str) -> str | None:
-    if not filename or "/" in filename or "\\" in filename or ".." in filename:
+    if not filename or "\x00" in filename or "/" in filename or "\\" in filename or ".." in filename:
         return None
     target = (offers_dir() / filename).resolve()
     root = offers_dir().resolve()
-    if target.parent != root or not target.is_file():
+    if target.parent != root or target.suffix != ".txt" or not target.is_file():
         return None
     return target.read_text(encoding="utf-8", errors="replace")
