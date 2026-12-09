@@ -562,9 +562,17 @@ def _eval_lokalizacja(offer: dict, profile: dict, cfg: dict) -> CriterionDecisio
         return CriterionDecision("lokalizacja", cfg["mode"], "skipped", None, cfg["weight"], "no target location configured")
 
     raw_loc = (offer.get("lokalizacja") or "").strip()
+    offer_modes = extract_work_modes(f"{offer.get('tryb_pracy') or ''} {raw_loc}")
+    is_full_remote = offer_modes == {"remote"}
+
+    # Full remote work is never rejected by lokalizacja (only office/hybrid/unknown work modes require city match)
+    if is_full_remote:
+        detail = f"lokalizacja: full remote ({raw_loc})" if raw_loc else "lokalizacja: full remote"
+        return CriterionDecision("lokalizacja", cfg["mode"], "pass", 1.0, cfg["weight"], detail)
+
     if not raw_loc:
         if cfg["mode"] == "mandatory":
-            return CriterionDecision("lokalizacja", "mandatory", "missing_rejected", 0.0, cfg["weight"], "lokalizacja: missing value")
+            return CriterionDecision("lokalizacja", "mandatory", "missing_rejected", 0.0, cfg["weight"], "lokalizacja: missing value (non-remote offer)")
         return CriterionDecision("lokalizacja", "preference", "missing_llm", None, cfg["weight"], "lokalizacja: missing -> LLM decides")
 
     wanted_stems = _city_stems(wanted)
@@ -575,17 +583,9 @@ def _eval_lokalizacja(offer: dict, profile: dict, cfg: dict) -> CriterionDecisio
     if wanted_stems and (wanted_stems & offer_stems or any(stem in offer_loc_folded for stem in wanted_stems)):
         return CriterionDecision("lokalizacja", cfg["mode"], "pass", 1.0, cfg["weight"], f"lokalizacja matched ({raw_loc})")
 
-    # If user accepts remote work and offer is explicitly remote with country/remote location (e.g. "Polska", "Remote"),
-    # accept as compatible location (note: missing/empty lokalizacja was ALREADY rejected above when mandatory!)
-    user_modes = extract_work_modes(f"{profile.get('tryb_pracy') or ''} {wanted}")
-    offer_modes = extract_work_modes(f"{offer.get('tryb_pracy') or ''} {raw_loc}")
-    if "remote" in user_modes and "remote" in offer_modes:
-        if any(tok in offer_loc_folded for tok in ("polsk", "poland", "remote", "zdaln", "eu", "europe", "europa", "worldwide")):
-            return CriterionDecision("lokalizacja", cfg["mode"], "pass", 0.9, cfg["weight"], f"lokalizacja remote-compatible ({raw_loc})")
-
     return CriterionDecision(
         "lokalizacja", cfg["mode"], "fail", 0.0, cfg["weight"],
-        f"lokalizacja: {raw_loc!r} does not match {wanted!r}",
+        f"lokalizacja: {raw_loc!r} does not match {wanted!r} (non-remote)",
     )
 
 

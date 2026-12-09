@@ -13,6 +13,7 @@ dependencies = []
 
 [project.scripts]
 job-finder = "cli:main"
+jobFinder = "cli:main"
 job-finder-web = "web_ui:main"
 
 # install.ps1 / install.sh install the job-finder command in editable mode (uv tool install --editable):

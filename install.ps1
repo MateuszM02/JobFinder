@@ -74,11 +74,12 @@ if (-not (Test-Command intelligent-web-scraper)) {
 }
 
 Write-Host ""
-Write-Host "Installing the job-finder command..."
+Write-Host "Installing the job-finder (and jobFinder) command..."
 # Editable: the command runs the code in this folder, so it finds YourData\ and FoundJobs\ here
 # and `git pull` takes effect without reinstalling.
 uv tool install --force --editable --python 3.12 "$here"
 if ($LASTEXITCODE -ne 0) { throw "uv tool install failed" }
+uv tool update-shell
 Remove-Item -LiteralPath (Join-Path $here ".venv") -Recurse -Force -ErrorAction SilentlyContinue   # used by versions before the command
 
 # Reports used to be saved in %USERPROFILE%\.config\jobs\offers; they belong in FoundJobs\ now.

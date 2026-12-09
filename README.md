@@ -120,17 +120,19 @@ problem is printed as a `[WARNING] Report check: ...`:
 Open the built-in, zero-dependency Python localhost studio to view and modify every config value in `YourData/settings.toml`, `YourData/websites.toml`, and `YourData/user_profile.toml`, toggle criteria between **Preference** and **Mandatory** modes, manage search presets, browse reports, and dry-run your filters before spending any LLM tokens:
 
 ```sh
-job-finder --web               # opens http://127.0.0.1:8765
+job-finder --web               # opens http://127.0.0.1:8765 (alias: jobFinder --web)
 job-finder web --port 8765     # alias
 job-finder-web --no-browser    # standalone entry point
 ```
+
+Both `job-finder` and `jobFinder` are installed globally (via `uv tool install` + `uv tool update-shell`) so they work from any folder in zsh/bash/PowerShell.
 
 ### 2-Mode Criteria (`preference` vs `mandatory`) & Pre-LLM Cost Optimization
 
 Every criterion (`stanowisko`, `technologie`, `wynagrodzenie`, `lokalizacja`, `tryb_pracy`, `preferencje`, plus structured filters `seniority`, `contract_types`, `required_keywords`, `excluded_keywords`, `excluded_companies`) can be toggled between two modes in the Web UI or in `YourData/user_profile.toml`:
 
 - **`preference` (default)**: awards weighted points when matched; if an offer omits that field, it is **not** rejected and the LLM decides the points. Existing `user_profile.toml` files without `[criteria.*]` default to `preference` everywhere (100% backwards compatible).
-- **`mandatory`**: evaluated deterministically in Python **before** any LLM call. Any offer failing a mandatory criterion — **including offers with a missing/empty value for that mandatory field** — is rejected immediately with zero LLM tokens spent on it.
+- **`mandatory`**: evaluated deterministically in Python **before** any LLM call. Any offer failing a mandatory criterion — **including offers with a missing/empty value for that mandatory field** — is rejected immediately with zero LLM tokens spent on it. For `lokalizacja`, full-remote offers are never rejected; mandatory city filtering applies only to non-remote (office/hybrid/unknown) offers.
 
 Before LLM preselection, JobFinder also collapses cross-board duplicate listings (same company, title, location, and work mode across boards) and serializes preselection batches compactly (omitting empty keys).
 

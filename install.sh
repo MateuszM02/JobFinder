@@ -81,10 +81,11 @@ have intelligent-web-scraper || {
 }
 
 echo
-echo "Installing the job-finder command..."
+echo "Installing the job-finder (and jobFinder) command..."
 # Editable: the command runs the code in this folder, so it finds YourData/ and FoundJobs/ here
 # and `git pull` takes effect without reinstalling.
 uv tool install --force --editable --python 3.12 "$here" || { echo "uv tool install failed" >&2; exit 1; }
+uv tool update-shell || true
 rm -rf "$here/.venv"   # used by versions before the command
 
 # Reports used to be saved in ~/.config/jobs/offers; they belong in FoundJobs/ now.

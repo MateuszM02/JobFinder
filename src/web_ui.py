@@ -433,7 +433,9 @@ function renderModeSwitch(key) {
   const cfg = ensureCriterion(key);
   const isMand = cfg.mode === "mandatory";
   const hint = isMand
-    ? `<div class="mode-hint mand">Mandatory: algorithm rejects mismatched or missing field values BEFORE sending to LLM.</div>`
+    ? (key === "lokalizacja"
+        ? `<div class="mode-hint mand">Mandatory: rejects non-remote (office/hybrid) offers with wrong or missing city BEFORE LLM; full-remote offers are kept.</div>`
+        : `<div class="mode-hint mand">Mandatory: algorithm rejects mismatched or missing field values BEFORE sending to LLM.</div>`)
     : `<div class="mode-hint pref">Preference (${cfg.weight} pts): awards points when matched; if missing on offer, LLM decides points.</div>`;
   return {
     isMand,

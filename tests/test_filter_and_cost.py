@@ -181,7 +181,7 @@ def test_eval_offers_mandatory_salary_rejects_missing_and_underpaid_offers():
         assert company in kept_companies
 
 
-def test_eval_offers_mandatory_location_rejects_missing_location_and_other_cities():
+def test_eval_offers_mandatory_location_allows_full_remote_and_rejects_non_remote_mismatches():
     eval_offers = _load_eval_offers()
     profile = _base_profile(criteria={
         "stanowisko": {"mode": "mandatory"},
@@ -189,12 +189,22 @@ def test_eval_offers_mandatory_location_rejects_missing_location_and_other_citie
     })
     report = filter_offers(eval_offers, profile)
     kept_companies = {o["firma"] for o in report.kept}
-    # Szybkie API has lokalizacja="" -> MUST be rejected when location is mandatory
-    assert "Szybkie API" not in kept_companies
-    # Stolica Soft is Junior Python Developer in Warszawa Stacjonarnie -> MUST be rejected
-    assert "Stolica Soft" not in kept_companies
-    # Odra Software (Wrocław) and CloudBee (Polska + Zdalnie) pass
-    assert "Odra Software" in kept_companies and "CloudBee" in kept_companies
+    # Full remote offers pass even if lokalizacja is empty (Szybkie API) or "Polska" (CloudBee)
+    assert "Szybkie API" in kept_companies and "CloudBee" in kept_companies
+    # Non-remote (Stacjonarnie/Hybrydowo) offers in another city MUST be rejected
+    assert "Stolica Soft" not in kept_companies  # Warszawa, Stacjonarnie
+    # Local hybrid/office offers in Wrocław pass
+    assert "Odra Software" in kept_companies
+
+    # Direct unit checks for full remote vs office/hybrid/unknown when lokalizacja is mandatory
+    p_loc = _base_profile(criteria={"lokalizacja": {"mode": "mandatory"}})
+    assert evaluate_offer(_offer(lokalizacja="Warszawa", tryb_pracy="Zdalnie"), p_loc).accepted
+    assert evaluate_offer(_offer(lokalizacja="", tryb_pracy="Remote"), p_loc).accepted
+    assert not evaluate_offer(_offer(lokalizacja="Warszawa", tryb_pracy="Hybrydowo"), p_loc).accepted
+    assert not evaluate_offer(_offer(lokalizacja="Warszawa", tryb_pracy="Stacjonarnie"), p_loc).accepted
+    assert not evaluate_offer(_offer(lokalizacja="Warszawa", tryb_pracy="Zdalnie / Hybrydowo"), p_loc).accepted
+    assert not evaluate_offer(_offer(lokalizacja="", tryb_pracy="Hybrydowo"), p_loc).accepted
+    assert not evaluate_offer(_offer(lokalizacja="", tryb_pracy=""), p_loc).accepted
 
 
 def test_all_preference_mode_rejects_nothing_for_backwards_compatibility():
