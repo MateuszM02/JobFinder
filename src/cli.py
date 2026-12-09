@@ -13,6 +13,7 @@ from settings_spec import SETTINGS_SPEC
 EXAMPLES = """\
 examples:
   job-finder                                    use YourData/settings.toml as it is
+  job-finder --web                              open the localhost config & 2-mode filter UI (http://127.0.0.1:8765)
   job-finder --offers-to-scrape 200             a quick run on fewer offers
   job-finder --websites justjoin.it                only one of the websites in websites.toml
   job-finder --analysis-model opus
@@ -76,6 +77,14 @@ def build_parser():
         allow_abbrev=False,          # "--offers" must not quietly mean one of several options
     )
     parser.add_argument("--version", action="version", version=f"job-finder {_version()}")
+    parser.add_argument("--web", action="store_true",
+                        help="open the localhost config & 2-mode filter web UI instead of running a scrape")
+    parser.add_argument("--host", default="127.0.0.1", metavar="HOST",
+                        help="host for --web (default: 127.0.0.1)")
+    parser.add_argument("--port", type=_count, default=8765, metavar="PORT",
+                        help="port for --web (default: 8765)")
+    parser.add_argument("--no-browser", action="store_true",
+                        help="do not auto-open the browser with --web")
     parser.add_argument("--websites", type=_names, metavar="A,B",
                         help='search only these websites of websites.toml, comma-separated (e.g. "justjoin.it")')
     kinds = {"count": (_count, "N"), "text": (_text, "MODEL")}
@@ -102,8 +111,16 @@ def _in_step(job_finder):
 
 def main(argv=None):
     _utf8_console()
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if raw_argv and raw_argv[0] == "web":
+        raw_argv = ["--web", *raw_argv[1:]]
     parser = build_parser()
-    args = vars(parser.parse_args(argv))
+    args = vars(parser.parse_args(raw_argv))
+
+    if args["web"]:
+        import web_ui  # noqa: PLC0415
+
+        return web_ui.serve(host=args["host"], port=args["port"], open_browser=not args["no_browser"])
 
     import configuration  # noqa: PLC0415 - only now: it reads settings.toml, which --help must not need
 
