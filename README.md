@@ -85,10 +85,12 @@ it), so `git pull` never changes it.
 
 2. Check your search in `YourData/settings.toml` (see [Settings](#settings)) and the job boards in
    `YourData/websites.toml` (see [Websites](#websites)).
-3. Run it, from any folder:
+3. Open the config & filter studio in your browser, or run the CLI search pipeline from any folder:
 
    ```sh
-   job-finder
+   job-finder           # opens the localhost Config & Filter Studio (http://127.0.0.1:8765)
+   job-finder --cli     # runs the scraping & AI ranking pipeline with YourData/
+   job-finder --help    # lists every flag and what it does
    ```
 
 4. Open the newest report in `FoundJobs/` (also git-ignored).
@@ -115,14 +117,16 @@ problem is printed as a `[WARNING] Report check: ...`:
 - salary amounts that are not in the offer;
 - a match percentage that is out of range or out of order.
 
-## Localhost Config & Filter UI (`job-finder --web`)
+## Localhost Config & Filter UI (`job-finder`)
 
-Open the built-in, zero-dependency Python localhost studio to view and modify every config value in `YourData/settings.toml`, `YourData/websites.toml`, and `YourData/user_profile.toml`, toggle criteria between **Preference** and **Mandatory** modes, manage search presets, browse reports, and dry-run your filters before spending any LLM tokens:
+Running bare `job-finder` (or `jobFinder`) opens the built-in, zero-dependency Python localhost studio to view and modify every config value in `YourData/settings.toml`, `YourData/websites.toml`, and `YourData/user_profile.toml`, toggle criteria between **Preference** and **Mandatory** modes, manage search presets, browse reports, and dry-run your filters before spending any LLM tokens. Pass `--cli` to run the scraping & AI ranking pipeline in the terminal:
 
 ```sh
-job-finder --web               # opens http://127.0.0.1:8765 (alias: jobFinder --web)
-job-finder web --port 8765     # alias
-job-finder-web --no-browser    # standalone entry point
+job-finder                     # opens http://127.0.0.1:8765 (alias: jobFinder)
+job-finder --port 8765         # custom port (use --no-browser to skip opening a tab)
+job-finder --cli               # run the CLI scraping & AI ranking pipeline with YourData/
+job-finder --help              # list every flag and what it does
+job-finder-web --no-browser    # standalone web UI entry point
 ```
 
 Both `job-finder` and `jobFinder` are installed globally (via `uv tool install` + `uv tool update-shell`) so they work from any folder in zsh/bash/PowerShell.
@@ -154,8 +158,9 @@ has a `job-finder` option that overrides it for one run, without changing the fi
 A `settings.toml` from before the choice of AI (a `[claude]` section) still works.
 
 ```sh
-job-finder --offers-to-scrape 200                    # a quick run on fewer offers
-job-finder --websites justjoin.it                    # only some of the websites in websites.toml
+job-finder --cli                                     # run the search pipeline using YourData/settings.toml
+job-finder --cli --offers-to-scrape 200              # a quick run on fewer offers
+job-finder --cli --websites justjoin.it              # only some of the websites in websites.toml
 job-finder --help                                    # every option
 ```
 

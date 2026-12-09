@@ -107,6 +107,6 @@ def your_data(data_root, **files):
      'websites.toml needs fixing:\n  - "justjoin.it/job-offers": write only the website address, "justjoin.it"'),
 ])
 def test_a_broken_file_is_explained_before_anything_runs(data_root, files, message):
-    result = run_cli(data_root=your_data(data_root, **files))
+    result = run_cli("--cli", data_root=your_data(data_root, **files))
     assert result.returncode == 1
     assert message in result.stderr and "Traceback" not in result.stderr

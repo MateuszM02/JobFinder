@@ -5,6 +5,7 @@ import pytest
 import cli
 import configuration
 import main
+import web_ui
 from conftest import run_cli
 
 
@@ -21,6 +22,14 @@ def pipeline(monkeypatch):
     return seen
 
 
+@pytest.fixture
+def web_server(monkeypatch):
+    """Replaces web_ui.serve; records the (host, port, open_browser) arguments."""
+    calls = []
+    monkeypatch.setattr(web_ui, "serve", lambda host, port, open_browser: (calls.append((host, port, open_browser)), 0)[1])
+    return calls
+
+
 def error_of(capsys, *args):
     """job-finder ARGS must stop with exit code 2 before running; returns what it printed."""
     with pytest.raises(SystemExit) as stop:
@@ -30,19 +39,34 @@ def error_of(capsys, *args):
 
 
 # ------------------------------------------------------------------ runs
-def test_no_options_runs_with_the_settings_file(pipeline):
+def test_bare_command_opens_web_ui_and_does_not_run_pipeline(pipeline, web_server):
     assert cli.main([]) == 0
+    assert pipeline == []
+    assert web_server == [("127.0.0.1", 8765, True)]
+
+
+def test_cli_flag_runs_pipeline_with_the_settings_file(pipeline, web_server):
+    assert cli.main(["--cli"]) == 0
+    assert web_server == []
     assert pipeline == [{"offers": 1000, "report": 10, "minimum": 5, "pages": 20, "preselection": "fast",
                          "analysis": "strong", "websites": ["bulldogjob.pl", "justjoin.it"]}]
 
 
 def test_options_override_the_settings_file_for_this_run(pipeline, capsys):
-    assert cli.main(["--offers-to-scrape", "200", "--offers-in-report", "6", "--min-offers-for-report=2",
+    assert cli.main(["--cli", "--offers-to-scrape", "200", "--offers-in-report", "6", "--min-offers-for-report=2",
                      "--max-pages-per-board", "3", "--preselection-model", "sonnet", "--analysis-model", " opus "]) == 0
     assert pipeline[0] == {"offers": 200, "report": 6, "minimum": 2, "pages": 3, "preselection": "sonnet",
                            "analysis": "opus", "websites": ["bulldogjob.pl", "justjoin.it"]}
     assert "For this run: offers_to_scrape = 200, offers_in_report = 6" in capsys.readouterr().out
     assert configuration.SETTINGS_FILE.read_text(encoding="utf-8").count("offers_to_scrape = 1000") == 1   # file unchanged
+
+
+def test_conflicting_web_and_cli_flags_are_refused(pipeline, web_server, capsys):
+    assert "--cli and --web cannot be used together" in error_of(capsys, "--cli", "--web")
+    assert "cannot be used with --cli" in error_of(capsys, "--cli", "--port", "9000")
+    assert "cannot be combined with CLI search options" in error_of(capsys, "--web", "--offers-to-scrape", "50")
+    assert "cannot be combined with CLI search options" in error_of(capsys, "--port", "9000", "--offers-to-scrape", "50")
+    assert pipeline == [] and web_server == []
 
 
 @pytest.mark.parametrize("given, chosen", [
@@ -115,7 +139,7 @@ def test_a_failed_run_says_what_failed_without_a_traceback(monkeypatch, capsys):
     def fail():
         raise RuntimeError("'intelligent-web-scraper' not found. Run install.ps1 (Windows) or install.sh (macOS / Linux) first.")
     monkeypatch.setattr(main, "full_pipeline", fail)
-    assert cli.main([]) == 1
+    assert cli.main(["--cli"]) == 1
     err = capsys.readouterr().err
     assert "job-finder: error: 'intelligent-web-scraper' not found" in err and "Traceback" not in err
 
@@ -125,7 +149,7 @@ def test_a_bug_names_the_step_and_shows_the_traceback(monkeypatch, capsys):
         main.step(4, "Reading the kept offers' full descriptions")
         raise KeyError("opis")
     monkeypatch.setattr(main, "full_pipeline", broken)
-    assert cli.main([]) == 1
+    assert cli.main(["--cli"]) == 1
     err = capsys.readouterr().err
     assert "job-finder: bug in step 4/6 (Reading the kept offers' full descriptions), please report it" in err
     assert "Traceback" in err and "KeyError: 'opis'" in err
@@ -135,23 +159,27 @@ def test_ctrl_c_stops_quietly(monkeypatch, capsys):
     def interrupted():
         raise KeyboardInterrupt
     monkeypatch.setattr(main, "full_pipeline", interrupted)
-    assert cli.main([]) == 130
+    assert cli.main(["--cli"]) == 130
     assert "Stopped." in capsys.readouterr().err
 
 
 # ------------------------------------------------------------------ in its own process (as the real command)
-def test_help_works_without_your_data(data_root):
-    """--help must not need settings.toml: it is how you find out what to put there."""
-    result = run_cli("--help", data_root=data_root)
-    assert result.returncode == 0, result.stderr
-    for option in ("--websites", "--offers-to-scrape", "--offers-in-report", "--min-offers-for-report",
-                   "--max-pages-per-board", "--preselection-model", "--analysis-model"):
-        assert option in result.stdout
-    assert "websites.toml" in result.stdout
+def test_help_works_without_your_data_and_lists_every_flag(data_root):
+    """--help / -h must not need settings.toml and must list & explain every supported flag."""
+    for flag in ("--help", "-h"):
+        result = run_cli(flag, data_root=data_root)
+        assert result.returncode == 0, result.stderr
+        for option in (
+            "-h, --help", "--version", "--cli", "--web", "--host", "--port", "--no-browser",
+            "--websites", "--offers-to-scrape", "--offers-in-report", "--min-offers-for-report",
+            "--max-pages-per-board", "--preselection-model", "--analysis-model",
+        ):
+            assert option in result.stdout, f"missing {option} in {flag} output"
+        assert "websites.toml" in result.stdout
 
 
 def test_missing_your_data_is_explained(data_root):
-    result = run_cli(data_root=data_root)
+    result = run_cli("--cli", data_root=data_root)
     assert result.returncode == 1
     assert "settings.toml not found. Run install.ps1 / install.sh, or copy it from YourData.example/" in result.stderr
     assert "Traceback" not in result.stderr

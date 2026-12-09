@@ -12,11 +12,12 @@ from settings_spec import SETTINGS_SPEC
 
 EXAMPLES = """\
 examples:
-  job-finder                                    use YourData/settings.toml as it is
-  job-finder --web                              open the localhost config & 2-mode filter UI (http://127.0.0.1:8765)
-  job-finder --offers-to-scrape 200             a quick run on fewer offers
-  job-finder --websites justjoin.it                only one of the websites in websites.toml
-  job-finder --analysis-model opus
+  job-finder                                    open the localhost config & 2-mode filter web UI (http://127.0.0.1:8765)
+  job-finder --port 9000 --no-browser           start the web UI on port 9000 without opening a browser
+  job-finder --cli                              run the CLI scraping & AI ranking pipeline with YourData/
+  job-finder --cli --offers-to-scrape 200       run a quick CLI search on fewer offers
+  job-finder --cli --websites justjoin.it       search only one of the websites in websites.toml
+  job-finder --cli --analysis-model opus        override the report model for one CLI run
 
 Your profile is in YourData/user_profile.toml, your settings in YourData/settings.toml, the job boards
 to search in YourData/websites.toml; the reports are saved in FoundJobs/."""
@@ -70,28 +71,38 @@ def _text(text):
 def build_parser():
     parser = Parser(
         prog="job-finder",
-        description="Finds the job offers that fit your profile and writes a report on them (FoundJobs/). "
-                    "Every option overrides the same setting in YourData/settings.toml, for this run only.",
+        description="Opens the localhost JobFinder Config & Filter Studio by default, or runs the CLI job-search "
+                    "pipeline with --cli (writing reports to FoundJobs/). Pipeline options override YourData/settings.toml "
+                    "for that run only.",
         epilog=EXAMPLES,
         formatter_class=argparse.RawDescriptionHelpFormatter,
         allow_abbrev=False,          # "--offers" must not quietly mean one of several options
     )
-    parser.add_argument("--version", action="version", version=f"job-finder {_version()}")
-    parser.add_argument("--web", action="store_true",
-                        help="open the localhost config & 2-mode filter web UI instead of running a scrape")
-    parser.add_argument("--host", default="127.0.0.1", metavar="HOST",
-                        help="host for --web (default: 127.0.0.1)")
-    parser.add_argument("--port", type=_count, default=8765, metavar="PORT",
-                        help="port for --web (default: 8765)")
-    parser.add_argument("--no-browser", action="store_true",
-                        help="do not auto-open the browser with --web")
-    parser.add_argument("--websites", type=_names, metavar="A,B",
-                        help='search only these websites of websites.toml, comma-separated (e.g. "justjoin.it")')
+    parser.add_argument("--version", action="version", version=f"job-finder {_version()}",
+                        help="show program version and exit")
+
+    mode_group = parser.add_argument_group("mode options")
+    mode_group.add_argument("--cli", action="store_true",
+                            help="run the CLI scraping & AI ranking pipeline using your current YourData/ files")
+    mode_group.add_argument("--web", action="store_true",
+                            help="open the localhost config & 2-mode filter web UI (default when run with no flags)")
+
+    web_group = parser.add_argument_group("web UI options")
+    web_group.add_argument("--host", default=None, metavar="HOST",
+                           help="bind host for the localhost web UI (default: 127.0.0.1)")
+    web_group.add_argument("--port", type=_count, default=None, metavar="PORT",
+                           help="bind port for the localhost web UI (default: 8765)")
+    web_group.add_argument("--no-browser", action="store_true",
+                           help="start the web UI without automatically opening a browser tab")
+
+    cli_group = parser.add_argument_group("CLI pipeline options (override YourData/settings.toml for one run)")
+    cli_group.add_argument("--websites", type=_names, metavar="A,B",
+                           help='search only these websites of websites.toml, comma-separated (e.g. "justjoin.it")')
     kinds = {"count": (_count, "N"), "text": (_text, "MODEL")}
     for setting in SETTINGS_SPEC:
         convert, metavar = kinds[setting.kind]
-        parser.add_argument(setting.option, type=convert, metavar=metavar, dest=setting.name,
-                            help=f"{setting.help} (settings.toml: {setting.name})")
+        cli_group.add_argument(setting.option, type=convert, metavar=metavar, dest=setting.name,
+                               help=f"{setting.help} (settings.toml: {setting.name})")
     return parser
 
 
@@ -117,10 +128,27 @@ def main(argv=None):
     parser = build_parser()
     args = vars(parser.parse_args(raw_argv))
 
-    if args["web"]:
+    has_pipeline_opts = bool(args["websites"]) or any(args[s.name] is not None for s in SETTINGS_SPEC)
+    has_web_opts = args["host"] is not None or args["port"] is not None or args["no_browser"]
+
+    if args["cli"] and args["web"]:
+        parser.error("--cli and --web cannot be used together")
+    if args["web"] and has_pipeline_opts:
+        parser.error("--web cannot be combined with CLI search options (use --cli instead)")
+    if args["cli"] and has_web_opts:
+        parser.error("--host, --port and --no-browser are web UI options and cannot be used with --cli")
+    if has_pipeline_opts and has_web_opts:
+        parser.error("--host, --port and --no-browser cannot be combined with CLI search options")
+
+    run_cli_mode = args["cli"] or has_pipeline_opts
+    if not run_cli_mode:
         import web_ui  # noqa: PLC0415
 
-        return web_ui.serve(host=args["host"], port=args["port"], open_browser=not args["no_browser"])
+        return web_ui.serve(
+            host=args["host"] or "127.0.0.1",
+            port=args["port"] or 8765,
+            open_browser=not args["no_browser"],
+        )
 
     import configuration  # noqa: PLC0415 - only now: it reads settings.toml, which --help must not need
 

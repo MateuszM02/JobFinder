@@ -146,12 +146,19 @@ def test_presets_and_reports_endpoints_and_traversal_guard(isolated_data_root):
     assert trav_st == 404
 
 
-def test_cli_web_flag_and_alias_invoke_web_ui(monkeypatch):
+def test_cli_bare_and_web_flags_invoke_web_ui(monkeypatch):
     calls = []
     monkeypatch.setattr(web_ui, "serve", lambda host, port, open_browser: (calls.append((host, port, open_browser)), 0)[1])
+    assert cli.main([]) == 0
+    assert cli.main(["--port", "9000", "--no-browser"]) == 0
     assert cli.main(["--web", "--port", "9001", "--no-browser"]) == 0
     assert cli.main(["web", "--port", "9002", "--no-browser"]) == 0
-    assert calls == [("127.0.0.1", 9001, False), ("127.0.0.1", 9002, False)]
+    assert calls == [
+        ("127.0.0.1", 8765, True),
+        ("127.0.0.1", 9000, False),
+        ("127.0.0.1", 9001, False),
+        ("127.0.0.1", 9002, False),
+    ]
 
 
 def test_verifier_edge_cases_null_byte_report_and_quadruple_quotes_in_preferences(isolated_data_root):
