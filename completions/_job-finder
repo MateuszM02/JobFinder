@@ -1,0 +1,116 @@
+#compdef job-finder jobFinder
+
+_job_finder() {
+  local -a commands config_actions config_keys mode_values flags
+
+  commands=(
+    'help:show all commands, flags, and examples'
+    'version:show version, git commit/branch, and check for mismatched installs'
+    'update:update JobFinder and IntelligentWebScraper to the newest version'
+    'doctor:check Python, uv, scraper CLI, AI provider, and YourData health'
+    'config:view, change, or reset settings, websites, filters, and criteria'
+    'web:open the localhost Config & Filter Studio (default when run bare)'
+  )
+
+  config_actions=(
+    'list:list all settings and current values (* = modified from defaults)'
+    'get:print the current value of one setting'
+    'set:change and validate a setting in YourData/*.toml'
+    'reset:restore a setting (or all) back to YourData.example defaults'
+  )
+
+  config_keys=(
+    'offers_to_scrape:offers scraped across all job boards'
+    'offers_in_report:max offers kept for final report'
+    'min_offers_for_report:minimum kept offers required to write a report'
+    'max_pages_per_board:max listing pages scraped per board'
+    'llm.preselection_model:fast model for preselection & schema matching'
+    'llm.analysis_model:strong model for final report writing'
+    'websites:comma-separated job board domains'
+    'search_filters.min_salary_pln:minimum salary threshold in PLN'
+    'search_filters.seniority:comma-separated seniority levels'
+    'search_filters.contract_types:comma-separated contract types (b2b, uop)'
+    'search_filters.required_keywords:comma-separated required offer keywords'
+    'search_filters.excluded_keywords:comma-separated excluded offer keywords'
+    'search_filters.excluded_companies:comma-separated excluded company names'
+    'criteria.stanowisko.mode:preference or mandatory'
+    'criteria.technologie.mode:preference or mandatory'
+    'criteria.technologie.match_mode:any, min, or all'
+    'criteria.technologie.min_match:minimum matching skills when match_mode=min'
+    'criteria.wynagrodzenie.mode:preference or mandatory'
+    'criteria.lokalizacja.mode:preference or mandatory'
+    'criteria.tryb_pracy.mode:preference or mandatory'
+    'criteria.preferencje.mode:preference or mandatory'
+    'all:reset every setting (with config reset)'
+  )
+
+  mode_values=('preference:points awarded' 'mandatory:deterministic reject before LLM')
+
+  flags=(
+    '-h:show help and exit'
+    '--help:show help and exit'
+    '--version:show program version and exit'
+    '--cli:run CLI scraping & AI ranking pipeline'
+    '--web:open localhost Config & Filter Studio'
+    '--host:bind host for web UI'
+    '--port:bind port for web UI'
+    '--no-browser:start web UI without opening a browser tab'
+    '--websites:comma-separated websites from websites.toml'
+    '--offers-to-scrape:offers scraped across all boards'
+    '--offers-in-report:max offers ranked in report'
+    '--min-offers-for-report:minimum kept offers to write report'
+    '--max-pages-per-board:pages scraped per board'
+    '--preselection-model:preselection AI model'
+    '--analysis-model:final report AI model'
+  )
+
+  local cur="${words[CURRENT]}"
+  local prev="${words[CURRENT-1]}"
+
+  if (( CURRENT == 2 )); then
+    if [[ "$cur" == -* ]]; then
+      _describe -t flags 'job-finder option' flags
+    else
+      _describe -t commands 'job-finder command' commands
+    fi
+    return
+  fi
+
+  local cmd="${words[2]}"
+  case "$cmd" in
+    update)
+      local -a update_flags
+      update_flags=(
+        '--dry-run:check for updates without modifying any files'
+        '--force:reset local git changes or force reinstall helpers'
+        '-h:show help and exit'
+        '--help:show help and exit'
+      )
+      _describe -t flags 'update option' update_flags
+      ;;
+    config)
+      if (( CURRENT == 3 )); then
+        _describe -t actions 'config action' config_actions
+      elif (( CURRENT == 4 )) && [[ "${words[3]}" == (get|set|reset) ]]; then
+        _describe -t keys 'config key' config_keys
+      elif (( CURRENT == 5 )) && [[ "${words[3]}" == "set" ]] && [[ "${words[4]}" == criteria.*.mode ]]; then
+        _describe -t modes 'criterion mode' mode_values
+      fi
+      ;;
+    web)
+      local -a web_flags
+      web_flags=('--host:bind host' '--port:bind port' '--no-browser:do not open browser' '-h:show help' '--help:show help')
+      _describe -t flags 'web UI option' web_flags
+      ;;
+    *)
+      if [[ "$prev" == (--preselection-model|--analysis-model) ]]; then
+        local -a models=('fast:provider fast tier' 'strong:provider strong tier')
+        _describe -t models 'model' models
+      else
+        _describe -t flags 'job-finder option' flags
+      fi
+      ;;
+  esac
+}
+
+_job_finder "$@"

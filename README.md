@@ -59,8 +59,7 @@ git clone https://github.com/MateuszM02/JobFinder
 sh JobFinder/install.sh
 ```
 
-**Update:** `git pull`. Changes to JobFinder work at once (the command runs the code in this folder);
-run the installer again to also update IntelligentWebScraper.
+**Update:** `job-finder update` (or `job-finder update --dry-run` to preview incoming commits without changing files). It updates both JobFinder and `dependencies/IntelligentWebScrapper`, and refreshes the installer cleanly (`--force` resets local git changes if needed).
 
 Keep the folder where it is: the `job-finder` command runs from it. If you move it, run the installer
 again from the new place.
@@ -85,13 +84,19 @@ it), so `git pull` never changes it.
 
 2. Check your search in `YourData/settings.toml` (see [Settings](#settings)) and the job boards in
    `YourData/websites.toml` (see [Websites](#websites)).
-3. Open the config & filter studio in your browser, or run the CLI search pipeline from any folder:
+3. Open the config & filter studio in your browser, manage config/diagnostics, update, or run the CLI search pipeline from any folder:
 
    ```sh
-   job-finder           # opens the localhost Config & Filter Studio (http://127.0.0.1:8765)
-   job-finder --cli     # runs the scraping & AI ranking pipeline with YourData/
-   job-finder --help    # lists every flag and what it does
+   job-finder               # opens the localhost Config & Filter Studio (http://127.0.0.1:8765)
+   job-finder help          # lists all commands and flags in backup321 style (same as -h / --help)
+   job-finder version       # shows version, git commit/branch, and checks for mismatched installs
+   job-finder doctor        # checks Python, uv, intelligent-web-scraper, AI login, and YourData/ health
+   job-finder config list   # views/modifies/resets settings, websites, filters, and criteria
+   job-finder update        # updates JobFinder and IntelligentWebScraper (supports --dry-run, --force)
+   job-finder --cli         # runs the scraping & AI ranking pipeline with YourData/
    ```
+
+   Shell tab-completion (`job-finder <Tab>`) is installed automatically for `zsh`, `bash`, and PowerShell by `install.sh` / `install.ps1`.
 
 4. Open the newest report in `FoundJobs/` (also git-ignored).
 

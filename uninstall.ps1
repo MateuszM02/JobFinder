@@ -34,9 +34,18 @@ function Remove-Environment {
         Write-Host "Removing the job-finder command..."
         uv tool uninstall job-finder
     }
+    if ($PROFILE -and (Test-Path -LiteralPath $PROFILE)) {
+        $prof = Get-Content -LiteralPath $PROFILE -Raw -ErrorAction SilentlyContinue
+        if ($prof -match '# >>> job-finder completion >>>') {
+            $cleaned = [regex]::Replace($prof, "(?ms)\r?\n?# >>> job-finder completion >>>.*?# <<< job-finder completion <<<\r?\n?", "`n")
+            Set-Content -LiteralPath $PROFILE -Value $cleaned -Encoding UTF8
+            Write-Host "Removed job-finder completions from $PROFILE"
+        }
+    }
+    $stateDir = if ($env:JOB_FINDER_STATE_DIR) { $env:JOB_FINDER_STATE_DIR } else { Join-Path $env:LOCALAPPDATA "job-finder" }
     $caches = @(Get-ChildItem -LiteralPath (Join-Path $here "src") -Recurse -Directory -Filter "__pycache__" -ErrorAction SilentlyContinue |
         ForEach-Object { $_.FullName })
-    Remove-Paths (@(Join-Path $here ".venv") + $caches)
+    Remove-Paths (@($stateDir, (Join-Path $here ".venv")) + $caches)
 }
 
 function Remove-Reports {

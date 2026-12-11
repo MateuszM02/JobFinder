@@ -66,6 +66,23 @@ def test_conflicting_web_and_cli_flags_are_refused(pipeline, web_server, capsys)
     assert "cannot be used with --cli" in error_of(capsys, "--cli", "--port", "9000")
     assert "cannot be combined with CLI search options" in error_of(capsys, "--web", "--offers-to-scrape", "50")
     assert "cannot be combined with CLI search options" in error_of(capsys, "--port", "9000", "--offers-to-scrape", "50")
+    assert "--dry-run and --force can only be used with 'job-finder update'" in error_of(capsys, "--dry-run")
+    assert "--dry-run and --force can only be used with 'job-finder update'" in error_of(capsys, "--force")
+    assert "update cannot be combined" in error_of(capsys, "update", "--cli")
+    assert "update cannot be combined" in error_of(capsys, "update", "--port", "9000")
+    assert pipeline == [] and web_server == []
+
+
+def test_update_command_dispatches_to_updater(monkeypatch, pipeline, web_server):
+    import updater
+
+    calls = []
+    monkeypatch.setattr(updater, "run_update", lambda repo_root, dry_run=False, force=False: (calls.append((repo_root, dry_run, force)), 0)[1])
+    assert cli.main(["update"]) == 0
+    assert cli.main(["update", "--dry-run", "--force"]) == 0
+    assert len(calls) == 2
+    assert calls[0][1:] == (False, False)
+    assert calls[1][1:] == (True, True)
     assert pipeline == [] and web_server == []
 
 
@@ -104,7 +121,7 @@ def test_a_shortened_option_is_not_guessed(pipeline, capsys):
 
 def test_a_plain_word_is_explained(pipeline, capsys):
     err = error_of(capsys, "200")
-    assert "job-finder takes only --options with their values, e.g. --offers-to-scrape 200" in err
+    assert "job-finder takes commands (help, version, update, doctor, config, web) or --options with their values, e.g. --offers-to-scrape 200" in err
 
 
 @pytest.mark.parametrize("args, message", [
@@ -165,17 +182,24 @@ def test_ctrl_c_stops_quietly(monkeypatch, capsys):
 
 # ------------------------------------------------------------------ in its own process (as the real command)
 def test_help_works_without_your_data_and_lists_every_flag(data_root):
-    """--help / -h must not need settings.toml and must list & explain every supported flag."""
-    for flag in ("--help", "-h"):
+    """help / --help / -h must not need settings.toml, follow backup321 layout, and list every flag."""
+    outputs = {}
+    for flag in ("help", "--help", "-h"):
         result = run_cli(flag, data_root=data_root)
         assert result.returncode == 0, result.stderr
-        for option in (
+        outputs[flag] = result.stdout
+        assert "Usage: job-finder <command> [options]" in result.stdout
+        assert "job-finder v" in result.stdout
+        for entry in (
+            "  help", "  version", "update [--force] [--dry-run]", "  doctor",
+            "config [list|get|set|reset]", "  web",
             "-h, --help", "--version", "--cli", "--web", "--host", "--port", "--no-browser",
-            "--websites", "--offers-to-scrape", "--offers-in-report", "--min-offers-for-report",
-            "--max-pages-per-board", "--preselection-model", "--analysis-model",
+            "--dry-run", "--force", "--websites", "--offers-to-scrape", "--offers-in-report",
+            "--min-offers-for-report", "--max-pages-per-board", "--preselection-model", "--analysis-model",
         ):
-            assert option in result.stdout, f"missing {option} in {flag} output"
+            assert entry in result.stdout, f"missing {entry!r} in {flag} output"
         assert "websites.toml" in result.stdout
+    assert outputs["help"] == outputs["--help"] == outputs["-h"]
 
 
 def test_missing_your_data_is_explained(data_root):

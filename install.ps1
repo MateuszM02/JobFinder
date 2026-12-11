@@ -75,12 +75,67 @@ if (-not (Test-Command intelligent-web-scraper)) {
 
 Write-Host ""
 Write-Host "Installing the job-finder (and jobFinder) command..."
+$stateDir = if ($env:JOB_FINDER_STATE_DIR) { $env:JOB_FINDER_STATE_DIR } else { Join-Path $env:LOCALAPPDATA "job-finder" }
+$metaPath = Join-Path $stateDir "installed.json"
+$prevMetaJson = if (Test-Path -LiteralPath $metaPath) { Get-Content -LiteralPath $metaPath -Raw -ErrorAction SilentlyContinue } else { "" }
+
 # Editable: the command runs the code in this folder, so it finds YourData\ and FoundJobs\ here
-# and `git pull` takes effect without reinstalling.
+# and `git pull` / `job-finder update` takes effect without reinstalling.
 uv tool install --force --editable --python 3.12 "$here"
 if ($LASTEXITCODE -ne 0) { throw "uv tool install failed" }
 uv tool update-shell
 Remove-Item -LiteralPath (Join-Path $here ".venv") -Recurse -Force -ErrorAction SilentlyContinue   # used by versions before the command
+
+# Install PowerShell tab-completions ("job-finder <Tab>").
+$completerPath = Join-Path $here "completions\job-finder-completer.ps1"
+if (Test-Path -LiteralPath $completerPath) {
+    $profiles = @($PROFILE)
+    if ($PROFILE.CurrentUserAllHosts) { $profiles += $PROFILE.CurrentUserAllHosts }
+    $targetProfile = $profiles | Select-Object -First 1
+    if ($targetProfile) {
+        $profDir = Split-Path -Parent $targetProfile
+        if ($profDir -and -not (Test-Path -LiteralPath $profDir)) { New-Item -ItemType Directory -Force -Path $profDir | Out-Null }
+        $existingProf = if (Test-Path -LiteralPath $targetProfile) { Get-Content -LiteralPath $targetProfile -Raw } else { "" }
+        $cleanedProf = [regex]::Replace($existingProf, "(?ms)\r?\n?# >>> job-finder completion >>>.*?# <<< job-finder completion <<<\r?\n?", "`n")
+        $block = "`n# >>> job-finder completion >>>`nif (Test-Path -LiteralPath '$completerPath') { . '$completerPath' }`n# <<< job-finder completion <<<`n"
+        Set-Content -LiteralPath $targetProfile -Value ($cleanedProf.TrimEnd() + $block) -Encoding UTF8
+    }
+}
+
+$jfPy = Join-Path $env:USERPROFILE "uv\tools\job-finder\Scripts\python.exe"
+if (-not (Test-Path -LiteralPath $jfPy)) { $jfPy = Join-Path $env:APPDATA "uv\tools\job-finder\Scripts\python.exe" }
+if (-not (Test-Path -LiteralPath $jfPy)) {
+    $pyCmd = Get-Command python -ErrorAction SilentlyContinue
+    if ($pyCmd) { $jfPy = $pyCmd.Source }
+}
+if ($jfPy -and (Test-Path -LiteralPath $jfPy)) {
+    $env:PYTHONPATH = Join-Path $here "src"
+    $pyCode = @"
+import json, pathlib, sys
+import updater
+root = pathlib.Path(sys.argv[1])
+prev_raw = sys.argv[2].strip() if len(sys.argv) > 2 else ''
+prev = json.loads(prev_raw) if prev_raw else {}
+cur = updater.write_installed_version_info(root)
+prev_ver = str(prev.get('version') or '')
+prev_sha = str(prev.get('commit') or '')
+if prev_ver:
+    p_tag = f'v{prev_ver}' + (f' ({prev_sha})' if prev_sha else '')
+    c_meta = ', '.join(p for p in (cur['commit'], cur['branch']) if p)
+    c_tag = f"v{cur['version']}" + (f' ({c_meta})' if c_meta else '')
+    print(f'Updated JobFinder from {p_tag} to {c_tag}.')
+else:
+    c_meta = ', '.join(p for p in (cur['commit'], cur['branch']) if p)
+    c_tag = f"v{cur['version']}" + (f' ({c_meta})' if c_meta else '')
+    print(f'Installed JobFinder {c_tag}.')
+notes = updater.parse_release_notes(root / 'CHANGELOG.md', prev_ver, cur['version'])
+if notes and (not prev_ver or prev_ver != cur['version']):
+    print("What's new:")
+    for item in notes:
+        print(f'  - {item}')
+"@
+    & $jfPy -c $pyCode $here $prevMetaJson
+}
 
 # Reports used to be saved in %USERPROFILE%\.config\jobs\offers; they belong in FoundJobs\ now.
 $oldReports = Join-Path $env:USERPROFILE ".config\jobs\offers"

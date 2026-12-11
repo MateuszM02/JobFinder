@@ -82,11 +82,85 @@ have intelligent-web-scraper || {
 
 echo
 echo "Installing the job-finder (and jobFinder) command..."
+# Capture previously installed version/commit (if any) for upgrade notes.
+PREV_META_FILE=""
+if [ "$(uname -s)" = "Darwin" ]; then
+  PREV_META_FILE="$HOME/Library/Application Support/job-finder/installed.json"
+else
+  PREV_META_FILE="${XDG_DATA_HOME:-$HOME/.local/share}/job-finder/installed.json"
+fi
+[ -n "${JOB_FINDER_STATE_DIR:-}" ] && PREV_META_FILE="$JOB_FINDER_STATE_DIR/installed.json"
+PREV_META_BACKUP=""
+if [ -f "$PREV_META_FILE" ]; then
+  PREV_META_BACKUP="$(cat "$PREV_META_FILE" 2>/dev/null || true)"
+fi
+
 # Editable: the command runs the code in this folder, so it finds YourData/ and FoundJobs/ here
-# and `git pull` takes effect without reinstalling.
+# and `git pull` / `job-finder update` takes effect without reinstalling.
 uv tool install --force --editable --python 3.12 "$here" || { echo "uv tool install failed" >&2; exit 1; }
 uv tool update-shell || true
 rm -rf "$here/.venv"   # used by versions before the command
+
+# Install shell tab-completions for zsh and bash ("job-finder <Tab>").
+zsh_site_dir="${XDG_DATA_HOME:-$HOME/.local/share}/zsh/site-functions"
+bash_comp_dir="${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion/completions"
+mkdir -p "$zsh_site_dir" "$bash_comp_dir"
+ln -sf "$here/completions/_job-finder" "$zsh_site_dir/_job-finder"
+ln -sf "$here/completions/job-finder.bash" "$bash_comp_dir/job-finder"
+
+zshrc="$HOME/.zshrc"
+touch "$zshrc"
+if grep -Fq "# >>> job-finder completion >>>" "$zshrc" 2>/dev/null; then
+  awk '/^# >>> job-finder completion >>>$/{skip=1;next}/^# <<< job-finder completion <<<$/{skip=0;next}!skip' "$zshrc" > "$zshrc.job-finder.tmp" && mv "$zshrc.job-finder.tmp" "$zshrc"
+fi
+cat >> "$zshrc" <<EOF
+
+# >>> job-finder completion >>>
+fpath=("$zsh_site_dir" \$fpath)
+if (( \$+functions[compdef] )); then
+  autoload -Uz _job-finder && compdef _job-finder job-finder jobFinder
+else
+  autoload -Uz compinit && compinit -i
+fi
+# <<< job-finder completion <<<
+EOF
+rm -f "$HOME"/.zcompdump* 2>/dev/null || true
+
+# Record installed version metadata and show upgrade notes cleanly.
+jf_py="$HOME/.local/share/uv/tools/job-finder/bin/python"
+[ -x "$jf_py" ] || jf_py="$(command -v python3 2>/dev/null || true)"
+if [ -n "$jf_py" ] && [ -x "$jf_py" ]; then
+  PYTHONPATH="$here/src" "$jf_py" - "$here" "$PREV_META_BACKUP" <<'PYEOF'
+import json, pathlib, sys
+import updater
+
+root = pathlib.Path(sys.argv[1])
+prev_raw = sys.argv[2].strip() if len(sys.argv) > 2 else ""
+prev = {}
+if prev_raw:
+    try:
+        prev = json.loads(prev_raw)
+    except ValueError:
+        prev = {}
+cur = updater.write_installed_version_info(root)
+prev_ver = str(prev.get("version") or "")
+prev_sha = str(prev.get("commit") or "")
+if prev_ver:
+    p_tag = f"v{prev_ver}" + (f" ({prev_sha})" if prev_sha else "")
+    c_meta = ", ".join(p for p in (cur["commit"], cur["branch"]) if p)
+    c_tag = f"v{cur['version']}" + (f" ({c_meta})" if c_meta else "")
+    print(f"Updated JobFinder from {p_tag} to {c_tag}.")
+else:
+    c_meta = ", ".join(p for p in (cur["commit"], cur["branch"]) if p)
+    c_tag = f"v{cur['version']}" + (f" ({c_meta})" if c_meta else "")
+    print(f"Installed JobFinder {c_tag}.")
+notes = updater.parse_release_notes(root / "CHANGELOG.md", prev_ver, cur["version"])
+if notes and (not prev_ver or prev_ver != cur["version"]):
+    print("What's new:")
+    for item in notes:
+        print(f"  - {item}")
+PYEOF
+fi
 
 # Reports used to be saved in ~/.config/jobs/offers; they belong in FoundJobs/ now.
 old_reports="$HOME/.config/jobs/offers"
