@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import webbrowser
 
 import config_store
+import search_runner
 from cost_optimizer import estimate_pipeline_savings
 from criteria_engine import filter_offers
 
@@ -213,6 +214,16 @@ HTML_PAGE = r"""<!DOCTYPE html>
   .badge-keep { background: var(--ok-soft); color: #86efac; }
   .badge-rej { background: var(--danger-soft); color: #fca5a5; }
   .badge-llm { background: var(--accent-soft); color: #93c5fd; }
+  .search-warning { border: 1px solid rgba(249,115,22,0.5); background: var(--mandatory-soft); border-radius: var(--radius); padding: 12px 14px; font-size: 0.88rem; line-height: 1.5; }
+  .search-log { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px;
+    height: 460px; overflow: auto; font-family: ui-monospace, Consolas, monospace; font-size: 0.8rem; margin-top: 12px; }
+  .log-line { display: flex; gap: 10px; padding: 2px 0; white-space: pre-wrap; word-break: break-word; }
+  .log-time { color: var(--muted); flex: none; }
+  .log-lvl { flex: none; width: 64px; font-weight: 700; }
+  .lvl-info .log-lvl { color: var(--accent); }
+  .lvl-step { margin-top: 6px; } .lvl-step .log-lvl, .lvl-step span:last-child { color: var(--ok); font-weight: 700; }
+  .lvl-warning .log-lvl, .lvl-warning span:last-child { color: var(--mandatory); }
+  .lvl-error .log-lvl, .lvl-error span:last-child { color: var(--danger); }
   .report-pre {
     background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius);
     padding: 14px; white-space: pre-wrap; max-height: 460px; overflow: auto; font-size: 0.84rem;
@@ -233,6 +244,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   </div>
   <div class="header-actions">
     <span class="dirty-badge" id="dirty-badge">Unsaved changes</span>
+    <button type="button" id="btn-go-search">Search Online (AI)</button>
     <button type="button" id="btn-simulate">Simulate Filters (37 offers)</button>
     <button type="button" id="btn-reload">Reload from Disk</button>
     <button type="button" class="primary" id="btn-save">Save Config</button>
@@ -264,7 +276,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
     <button type="button" class="tab" data-tab="advanced">2. Advanced Search Filters</button>
     <button type="button" class="tab" data-tab="settings">3. Settings &amp; Job Boards</button>
     <button type="button" class="tab" data-tab="simulator">4. Live Filter &amp; Cost Simulator</button>
-    <button type="button" class="tab" data-tab="reports">5. Reports</button>
+    <button type="button" class="tab" data-tab="search">5. Search Online</button>
+    <button type="button" class="tab" data-tab="reports">6. Reports</button>
   </div>
 
   <!-- TAB 1: Profile & 2-Mode Criteria -->
@@ -372,6 +385,35 @@ HTML_PAGE = r"""<!DOCTYPE html>
   </section>
 
   <!-- TAB 5: Reports -->
+  <section class="panel" id="tab-search">
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2 class="card-title">Online Search (real job boards + AI calls)</h2>
+          <div class="card-sub" id="search-what"></div>
+        </div>
+      </div>
+      <div class="search-warning">
+        <strong>This searches online and uses the AI.</strong> It scrapes the job boards in websites.toml on the internet,
+        then sends the offers to the AI chosen when installing (LLM calls that use your AI plan or credits), and saves a
+        report in FoundJobs/. It usually takes 5&ndash;30 minutes. It uses the selected profile and settings <em>as saved on disk</em>.
+        The Live Filter Simulator (tab 4) is the free, offline check.
+      </div>
+      <div style="display:flex; gap:10px; align-items:center; margin-top:12px; flex-wrap:wrap;">
+        <button type="button" class="primary" id="btn-start-search">Start Online Search (uses AI / LLM calls)</button>
+        <button type="button" class="danger" id="btn-stop-search" style="display:none;">Stop Search</button>
+        <strong id="search-state" style="font-size:0.9rem;"></strong>
+      </div>
+      <div id="search-result" style="display:none; margin-top:12px; gap:10px; align-items:center;">
+        <span id="search-report-name" style="font-size:0.9rem;"></span>
+        <button type="button" class="primary" id="btn-view-report">View Report</button>
+        <button type="button" id="btn-download-report">Download Report</button>
+      </div>
+      <div class="search-log" id="search-log" aria-live="polite"></div>
+      <pre class="report-pre" id="search-report" style="display:none; margin-top:12px;"></pre>
+    </div>
+  </section>
+
   <section class="panel" id="tab-reports">
     <div class="card">
       <div class="card-head">
@@ -783,6 +825,7 @@ async function loadConfig() {
   document.getElementById("data-dir-pill").textContent = data.data_dir;
   setDirty(false);
   renderProfile(data);
+  renderSearchInfo();
   renderCoreCriteria();
   renderAdvancedFilters();
   renderSettingsAndWebsites();
@@ -887,6 +930,7 @@ document.querySelectorAll(".tab").forEach(tab => {
   tab.addEventListener("click", () => {
     activateTab(tab.dataset.tab);
     if (tab.dataset.tab === "simulator") runSimulation();
+    if (tab.dataset.tab === "search") renderSearchInfo();
   });
 });
 
@@ -990,7 +1034,86 @@ document.getElementById("btn-delete-preset").addEventListener("click", async () 
   showBanner(`Deleted custom preset "${name}".`, "ok");
 });
 
-loadConfig();
+let searchNext = 0, searchTimer = null, searchReport = null;
+const SEARCH_STATES = { idle: "Not started yet", running: "Running…", stopping: "Stopping…", done: "Finished", failed: "Failed", stopped: "Stopped" };
+
+function renderSearchInfo() {
+  if (!state.settings) return;
+  document.getElementById("search-what").textContent =
+    `Profile: ${profileLabel(state.profileName)} · up to ${state.settings.offers_to_scrape} offers from ${state.websites.join(", ")} · ` +
+    `AI models: ${state.settings.llm.preselection_model} (preselection), ${state.settings.llm.analysis_model} (report)`;
+}
+
+function renderSearch(s, reset) {
+  const log = document.getElementById("search-log");
+  if (reset) log.innerHTML = "";
+  log.insertAdjacentHTML("beforeend", s.lines.map(l =>
+    `<div class="log-line lvl-${l.level.toLowerCase()}"><span class="log-time">${l.time}</span>` +
+    `<span class="log-lvl">${l.level}</span><span>${escapeHtml(l.text)}</span></div>`).join(""));
+  if (s.lines.length) log.scrollTop = log.scrollHeight;
+  searchNext = s.next;
+  const running = s.state === "running" || s.state === "stopping";
+  document.getElementById("btn-start-search").disabled = running;
+  document.getElementById("btn-stop-search").style.display = s.state === "running" ? "" : "none";
+  document.getElementById("search-state").textContent = SEARCH_STATES[s.state] +
+    (s.started ? ` (started ${s.started}${s.profile ? ", profile " + s.profile : ", default profile"})` : "");
+  searchReport = s.state === "done" ? s.report : null;
+  document.getElementById("search-result").style.display = searchReport ? "flex" : "none";
+  document.getElementById("search-report-name").textContent = searchReport ? "Report: FoundJobs/" + searchReport : "";
+  return running;
+}
+
+async function pollSearch(reset) {
+  clearTimeout(searchTimer);
+  const s = await (await fetch("/api/search?since=" + (reset ? 0 : searchNext))).json();
+  if (renderSearch(s, reset)) {
+    searchTimer = setTimeout(() => pollSearch(false), 1000);
+  } else if (s.state === "done" && !reset) {   // just finished: the Reports tab lists the new report too
+    const data = await (await fetch("/api/config?profile=" + encodeURIComponent(state.profileName))).json();
+    if (data.reports) { state.reports = data.reports; renderReports(); }
+  }
+}
+
+async function startSearch() {
+  if (state.dirty) {
+    if (!confirm("You have unsaved changes, and the search uses the files as saved on disk. Save them first and continue?")) return;
+    if (!await saveConfig()) return;
+  }
+  if (!confirm("Start an ONLINE search?\n\nIt scrapes the job boards on the internet and sends the offers to the AI " +
+               "(LLM calls that use your AI plan or credits). It usually takes 5-30 minutes.")) return;
+  const res = await fetch("/api/search", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ profile: state.profileName }),
+  });
+  const data = await res.json();
+  if (!res.ok) { showBanner((data.errors || [data.error]).join(" | "), "err"); return; }
+  document.getElementById("search-report").style.display = "none";
+  renderSearch(data, true);
+  searchTimer = setTimeout(() => pollSearch(false), 1000);
+}
+
+document.getElementById("btn-go-search").addEventListener("click", () => { renderSearchInfo(); activateTab("search"); });
+document.getElementById("btn-start-search").addEventListener("click", startSearch);
+document.getElementById("btn-stop-search").addEventListener("click", async () => {
+  if (!confirm("Stop the search? Nothing is saved for this run.")) return;
+  await fetch("/api/search/stop", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+  pollSearch(false);
+});
+document.getElementById("btn-view-report").addEventListener("click", async () => {
+  const res = await fetch("/api/reports/" + encodeURIComponent(searchReport));
+  const pre = document.getElementById("search-report");
+  pre.textContent = res.ok ? await res.text() : "Failed to load report.";
+  pre.style.display = "";
+  pre.scrollIntoView({ behavior: "smooth" });
+});
+document.getElementById("btn-download-report").addEventListener("click", () => {
+  const a = document.createElement("a");
+  a.href = "/api/reports/" + encodeURIComponent(searchReport);
+  a.download = searchReport;
+  a.click();
+});
+
+loadConfig().then(() => pollSearch(true));
 </script>
 </body>
 </html>
@@ -1031,6 +1154,9 @@ def dispatch_request(method: str, raw_path: str, body: bytes = b"") -> tuple[int
                 return _json_response(HTTPStatus.NOT_FOUND, {"error": str(e)})
             except Exception as e:
                 return _json_response(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(e)})
+        if path == "/api/search":   # the online search's state and its lines from ?since=N on
+            since = (parse_qs(urlsplit(raw_path).query).get("since") or ["0"])[0]
+            return _json_response(HTTPStatus.OK, search_runner.status(int(since) if since.isdigit() else 0))
         if path.startswith("/api/reports/"):
             name = unquote(path.removeprefix("/api/reports/"))
             content = config_store.read_report(name)
@@ -1078,6 +1204,20 @@ def dispatch_request(method: str, raw_path: str, body: bytes = b"") -> tuple[int
                 for ev in report.evaluations
             ]
             return _json_response(HTTPStatus.OK, {"savings": savings, "items": items})
+        if path in ("/api/search", "/api/search/stop"):
+            payload, err = _parse_json_body(body)
+            if err or not isinstance(payload, dict):
+                return _json_response(HTTPStatus.BAD_REQUEST, {"errors": [err or "invalid payload"]})
+            if path == "/api/search/stop":
+                errors = search_runner.stop()
+            else:
+                name = str(payload.get("profile") or "")
+                if config_store.profile_path(name) is None or not config_store.profile_path(name).is_file():
+                    return _json_response(HTTPStatus.BAD_REQUEST, {"errors": [f"no profile called {name!r}"]})
+                errors = search_runner.start(name)
+            if errors:
+                return _json_response(HTTPStatus.CONFLICT, {"errors": errors})
+            return _json_response(HTTPStatus.OK, search_runner.status())
         if path == "/api/profiles":
             payload, err = _parse_json_body(body)
             if err or not isinstance(payload, dict):
