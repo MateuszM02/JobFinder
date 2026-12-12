@@ -148,7 +148,7 @@ def select_profile(name):
 
 
 def _set_constants():
-    global ANALYSIS_MODEL, ANALYSIS_THRESHOLD, PRESELECTION_MODEL, OFFERS_MAX_COUNT, SUMMARIZE_MAX_COUNT, LIST_MAX_COUNT, SCRAPER_MAX_PAGES
+    global ANALYSIS_MODEL, ANALYSIS_THRESHOLD, PRESELECTION_MODEL, OFFERS_MAX_COUNT, SUMMARIZE_MAX_COUNT, LIST_MAX_COUNT, SCRAPER_MAX_PAGES, BATCH, OFFSET
 
     # 1. analyzer.py
     ANALYSIS_MODEL = SETTINGS["llm"]["analysis_model"] # "fast", "strong" or a model name of the AI you chose
@@ -159,6 +159,8 @@ def _set_constants():
 
     # 4. web_scrapper.py
     OFFERS_MAX_COUNT = SETTINGS["offers_to_scrape"] # offers scraped from all websites together
+    BATCH = SETTINGS.get("batch") or 1 # 2: skip the first OFFERS_MAX_COUNT offers, take the next ones
+    OFFSET = (BATCH - 1) * OFFERS_MAX_COUNT # offers skipped (in the report's file name)
     SUMMARIZE_MAX_COUNT = SETTINGS["offers_in_report"]
     LIST_MAX_COUNT = SETTINGS.get("offers_in_list") or SUMMARIZE_MAX_COUNT # preselection keeps these; past the report: a list
     SCRAPER_MAX_PAGES = SETTINGS["max_pages_per_board"] # page limit of one listing address (--max-pages), ~50 offers per page
@@ -197,7 +199,6 @@ SYSTEM_PROMPT = PROJECT_DIR / "jobFinderPrompt.md"
 
 # 4. ------------------- web_scrapper.py ---------------------------------
 
-OFFSET = 0
 
 # Scraping is done by IntelligentWebScraper (dependencies/IntelligentWebScrapper, installed by install.ps1 / install.sh)
 SCRAPER_COMMAND = "intelligent-web-scraper"

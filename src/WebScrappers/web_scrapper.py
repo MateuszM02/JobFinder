@@ -125,7 +125,7 @@ def description(record, columns):
 
 def scrape_offers(url, max_records):
     """Offers from one listing address."""
-    records = scrape(url, max_records, max_pages=config.SCRAPER_MAX_PAGES)
+    records = scrape(url, max_records, max_pages=config.SCRAPER_MAX_PAGES * config.BATCH)
     if not records:
         return []
     offers = to_offers(records, field_columns(url, "listing", records))
@@ -176,10 +176,15 @@ def fetch_website(site, max_records, profile, listings=listings_for):
 
 
 def fetch_jobs(profile, fetch=fetch_website):
-    """Offers from every website, shared evenly and taken in turns so no website crowds out the others."""
+    """Offers from every website, shared evenly and taken in turns so no website crowds out the others.
+    Batch 2 takes each website's next share: its offers past the ones batch 1 takes."""
     websites = config.WEBSITES
     per_website = max(1, config.OFFERS_MAX_COUNT // len(websites))
-    results = [fetch(site, per_website, profile) for site in websites]
+    skip = (config.BATCH - 1) * per_website
+    results = [fetch(site, skip + per_website, profile)[skip:] for site in websites]
+    if skip:
+        print(f"[INFO] Batch {config.BATCH}: each website's offers {skip + 1}-{skip + per_website}: "
+              + ", ".join(f"{site} {len(result)}" for site, result in zip(websites, results)))
 
     offers, seen = [], set()
     for offer in chain.from_iterable(zip_longest(*results)):

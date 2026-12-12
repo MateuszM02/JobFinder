@@ -107,6 +107,35 @@ def test_offers_are_shared_evenly_and_taken_in_turns():
                                            "https://justjoin.it/1", "https://bulldogjob.pl/2", "https://justjoin.it/2"]
 
 
+def test_batch_2_takes_each_websites_next_offers(monkeypatch):
+    """offers_to_scrape = 8 on 2 websites, batch 2: offers 5-8 of each, not the 1-4 that batch 1 gave."""
+    monkeypatch.setattr(configuration, "OFFERS_MAX_COUNT", 8)
+    monkeypatch.setattr(configuration, "BATCH", 2)
+    asked = []
+
+    def fetch(site, max_records, profile):
+        asked.append(max_records)
+        return offers(site, 6 if site == "bulldogjob.pl" else 2)   # justjoin.it has no second batch
+
+    result = fetch_jobs(PROFILE, fetch)
+    assert asked == [8, 8]
+    assert [o["link"] for o in result] == ["https://bulldogjob.pl/4", "https://bulldogjob.pl/5"]
+
+
+def test_the_batch_is_a_setting_named_in_the_report_file():
+    import tomllib
+
+    import file_management
+    from config_store import serialize_settings_toml, validate_settings
+
+    assert configuration.apply_overrides({("offers_to_scrape",): 100, ("batch",): 3}) == []
+    assert (configuration.BATCH, configuration.OFFSET) == (3, 200)
+    assert "_200_" in file_management.generate_report_filename(stamp="20261212_120000").name
+    assert configuration.apply_overrides({("batch",): 0}) == ["batch must be a whole number, 1 or more (it is 0)"]
+    saved = tomllib.loads(serialize_settings_toml(configuration.SETTINGS))
+    assert saved["batch"] == 3 and validate_settings(saved) == []
+
+
 def test_the_same_offer_on_two_websites_is_kept_once(capsys):
     def fetch(site, max_records, profile):
         return [{"link": "https://same/1"}, {"link": f"https://{site}/2"}]

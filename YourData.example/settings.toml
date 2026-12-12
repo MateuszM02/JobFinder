@@ -5,6 +5,10 @@
 # in websites.toml).
 offers_to_scrape = 1000
 
+# Which offers_to_scrape offers to fetch: 1 = the first ones (1-1000), 2 = the next ones (1001-2000), and so on.
+# Raise it to look past the offers earlier runs already showed you. Left out, it is 1.
+# batch = 2
+
 # How many of them the AI keeps and describes in the report.
 offers_in_report = 10
 

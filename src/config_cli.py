@@ -12,6 +12,7 @@ from criteria_engine import ALL_CRITERIA, DEFAULT_WEIGHTS, normalize_criteria
 
 _SETTINGS_KEYS = (
     "offers_to_scrape",
+    "batch",
     "offers_in_report",
     "offers_in_list",
     "min_offers_for_report",
@@ -130,7 +131,7 @@ def _parse_csv(raw: str) -> list[str]:
 
 
 def _parse_config_value(key: str, raw: str) -> tuple[bool, object]:
-    if key in ("offers_to_scrape", "offers_in_report", "offers_in_list", "min_offers_for_report", "max_pages_per_board"):
+    if key in ("offers_to_scrape", "batch", "offers_in_report", "offers_in_list", "min_offers_for_report", "max_pages_per_board"):
         return _parse_int(raw, key, minimum=1)
     if key in ("llm.preselection_model", "llm.analysis_model"):
         val = (raw or "").strip()

@@ -238,6 +238,7 @@ def serialize_settings_toml(settings: dict) -> str:
     lines = [
         "# JobFinder search settings (editable via CLI, TOML, or `job-finder --web`).",
         f"offers_to_scrape = {int(settings['offers_to_scrape'])}",
+        *([f"batch = {int(settings['batch'])}"] if settings.get("batch") else []),
         f"offers_in_report = {int(settings['offers_in_report'])}",
         *([f"offers_in_list = {int(settings['offers_in_list'])}"] if settings.get("offers_in_list") else []),
         f"min_offers_for_report = {int(settings['min_offers_for_report'])}",

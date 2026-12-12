@@ -2,7 +2,8 @@ from datetime import datetime
 import json
 import tomllib
 
-from configuration import OFFERS_DIR, USER_PROFILE, PROFILE_NAME, OFFERS_MAX_COUNT, SUMMARIZE_MAX_COUNT, OFFSET
+import configuration as config
+from configuration import OFFERS_DIR, USER_PROFILE, PROFILE_NAME, OFFERS_MAX_COUNT, SUMMARIZE_MAX_COUNT
 from criteria_engine import profile_work_modes, validate_criteria_config, work_mode_problem
 
 
@@ -58,7 +59,7 @@ def generate_report_filename(suffix="", stamp=None):
     OFFERS_DIR.mkdir(parents=True, exist_ok=True)
     timestamp = stamp or datetime.now().strftime("%Y%m%d_%H%M%S")
     profile = f"_{PROFILE_NAME}" if PROFILE_NAME else ""   # job-finder --profile: one report per profile
-    return OFFERS_DIR / f"best_offers_{OFFERS_MAX_COUNT}_{SUMMARIZE_MAX_COUNT}_{OFFSET}_{timestamp}{profile}{suffix}.txt"
+    return OFFERS_DIR / f"best_offers_{OFFERS_MAX_COUNT}_{SUMMARIZE_MAX_COUNT}_{config.OFFSET}_{timestamp}{profile}{suffix}.txt"
 
 
 def list_to_text(offers, first_rank):
