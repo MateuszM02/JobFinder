@@ -11,7 +11,7 @@ import re
 
 from criteria_engine import filter_offers, fold_text
 
-OFFER_PRESELECTION_FIELDS = ("stanowisko", "firma", "technologie", "wynagrodzenie", "lokalizacja", "tryb_pracy")
+OFFER_PRESELECTION_FIELDS = ("stanowisko", "poziom", "firma", "technologie", "wynagrodzenie", "lokalizacja", "tryb_pracy")
 MAX_DESCRIPTION_CHARS = 6000
 CHARS_PER_TOKEN_ESTIMATE = 3.8  # conservative average for Polish + English + JSON
 

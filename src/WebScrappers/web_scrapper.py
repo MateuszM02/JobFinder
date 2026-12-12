@@ -94,6 +94,7 @@ def to_offer(record, fields):
         "wynagrodzenie": " ".join(all_values(record, fields.get("wynagrodzenie", []))),
         "lokalizacja": ", ".join(first_values(record, fields.get("lokalizacja", []))),
         "tryb_pracy": ", ".join(first_values(record, fields.get("tryb_pracy", []))),
+        "poziom": ", ".join(first_values(record, fields.get("poziom", []))),
         "link": link,
     }
 
@@ -212,6 +213,7 @@ def fetch_description(offer):
         return offer
     fields = field_columns(offer["link"], "offer", [record], announce=False)
     offer["opis"] = description(record, fields.get("opis", []))
+    offer["poziom"] = ", ".join(first_values(record, fields.get("poziom", []))) or offer.get("poziom", "")
     if not offer["opis"]:
         print(f"[WARNING] No description for {offer['link']}: its page has no description column JobFinder knows")
     return offer
