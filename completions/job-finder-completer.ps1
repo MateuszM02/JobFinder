@@ -3,7 +3,7 @@
 $script:JobFinderCommands = @('help', 'version', 'update', 'doctor', 'config', 'web')
 $script:JobFinderFlags = @(
     '-h', '--help', '--version', '--cli', '--web', '--host', '--port', '--no-browser',
-    '--websites', '--offers-to-scrape', '--offers-in-report', '--min-offers-for-report',
+    '--profile', '--websites', '--offers-to-scrape', '--offers-in-report', '--min-offers-for-report',
     '--max-pages-per-board', '--preselection-model', '--analysis-model'
 )
 $script:JobFinderConfigActions = @('list', 'get', 'set', 'reset')

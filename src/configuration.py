@@ -7,6 +7,7 @@ cli.py does that.
 """
 import os
 from pathlib import Path
+import re
 import tomllib
 from urllib.parse import urlsplit
 
@@ -22,7 +23,8 @@ YOUR_DATA_DIR = DATA_ROOT / "YourData" # your profile and search settings (not i
 YOUR_DATA_EXAMPLE_DIR = PROJECT_DIR / "YourData.example"
 SETTINGS_FILE = YOUR_DATA_DIR / "settings.toml"
 WEBSITES_FILE = YOUR_DATA_DIR / "websites.toml"
-USER_PROFILE = YOUR_DATA_DIR / "user_profile.toml"
+USER_PROFILE = YOUR_DATA_DIR / "user_profile.toml" # job-finder --profile picks another one (select_profile)
+PROFILE_NAME = "" # that profile's name, added to the report's file name; empty for user_profile.toml
 SCHEMA_CACHE_FILE = YOUR_DATA_DIR / "schema_cache.json" # each website's listing pages, and which column is the title, company, ...
 OFFERS_DIR = DATA_ROOT / "FoundJobs" # where the reports are saved (not in git)
 
@@ -125,6 +127,21 @@ def select_websites(names):
     if unknown:
         return [f"no website called {', '.join(unknown)} in websites.toml (there are: {', '.join(ALL_WEBSITES)})"]
     WEBSITES = [site for site in ALL_WEBSITES if site in wanted]
+    return []
+
+
+def select_profile(name):
+    """Use another profile this run: a bare name ("ai") means YourData/user_profile_ai.toml, anything else
+    (a .toml file or a path) is used as given. Returns what is wrong (nothing is changed then), or an empty list."""
+    global USER_PROFILE, PROFILE_NAME
+    path = Path(name).expanduser()
+    if path.suffix != ".toml" and len(path.parts) == 1:
+        path = YOUR_DATA_DIR / f"user_profile_{name}.toml"
+    if not path.is_file():
+        names = sorted(p.stem.removeprefix("user_profile_") for p in YOUR_DATA_DIR.glob("user_profile_*.toml"))
+        return [f"{path} not found" + (f" (profiles in {YOUR_DATA_DIR.name}/: {', '.join(names)})" if names else "")]
+    USER_PROFILE = path.resolve()
+    PROFILE_NAME = re.sub(r"[^\w-]+", "-", path.stem.removeprefix("user_profile_")).strip("-") or "profile"
     return []
 
 

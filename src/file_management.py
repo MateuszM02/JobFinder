@@ -2,7 +2,7 @@ from datetime import datetime
 import json
 import tomllib
 
-from configuration import OFFERS_DIR, USER_PROFILE, OFFERS_MAX_COUNT, SUMMARIZE_MAX_COUNT, OFFSET
+from configuration import OFFERS_DIR, USER_PROFILE, PROFILE_NAME, OFFERS_MAX_COUNT, SUMMARIZE_MAX_COUNT, OFFSET
 from criteria_engine import validate_criteria_config
 
 
@@ -52,7 +52,8 @@ def load_user_profile():
 def generate_report_filename():
     OFFERS_DIR.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    return OFFERS_DIR / f"best_offers_{OFFERS_MAX_COUNT}_{SUMMARIZE_MAX_COUNT}_{OFFSET}_{timestamp}.txt"
+    profile = f"_{PROFILE_NAME}" if PROFILE_NAME else ""   # job-finder --profile: one report per profile
+    return OFFERS_DIR / f"best_offers_{OFFERS_MAX_COUNT}_{SUMMARIZE_MAX_COUNT}_{OFFSET}_{timestamp}{profile}.txt"
 
 
 def _as_str_list(value):

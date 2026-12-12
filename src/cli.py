@@ -12,6 +12,7 @@ from settings_spec import SETTINGS_SPEC
 from updater import PROJECT_DIR, get_app_version_info, warn_if_version_mismatch
 
 COMMANDS = ("help", "version", "update", "doctor", "config", "web")
+PROFILE_HELP = "use YourData/user_profile_NAME.toml (or a .toml path) instead of user_profile.toml"
 _LEFT_COL = 30
 _WRAP_WIDTH = 96
 
@@ -32,6 +33,7 @@ def format_help_text() -> str:
     """Render backup321-style usage text with all commands, options, and examples."""
     info = get_app_version_info(PROJECT_DIR)
     pipeline_rows = [
+        ("--profile NAME", PROFILE_HELP),
         ('--websites A,B', 'search only these websites of websites.toml, comma-separated (e.g. "justjoin.it")'),
     ]
     for setting in SETTINGS_SPEC:
@@ -76,8 +78,9 @@ def format_help_text() -> str:
         _format_entry("job-finder update", "update JobFinder & IntelligentWebScraper from git"),
         _format_entry("job-finder --port 9000 --no-browser", "start the web UI on port 9000 without opening a browser"),
         _format_entry("job-finder --cli --websites justjoin.it --offers-to-scrape 200", "run a quick CLI search on one board with fewer offers"),
+        _format_entry("job-finder --cli --profile cpp", "search with YourData/user_profile_cpp.toml; its report's name ends in _cpp"),
         "",
-        "Profile: YourData/user_profile.toml  |  Settings: YourData/settings.toml  |  Websites: YourData/websites.toml  |  Reports: FoundJobs/",
+        "Profile: YourData/user_profile.toml (or --profile NAME)  |  Settings: YourData/settings.toml  |  Websites: YourData/websites.toml  |  Reports: FoundJobs/",
     ]
     return "\n".join(sections) + "\n"
 
@@ -168,6 +171,7 @@ def build_parser():
                               help="overwrite local git changes or force helper refresh (with update)")
 
     cli_group = parser.add_argument_group("CLI pipeline options (override YourData/settings.toml for one run)")
+    cli_group.add_argument("--profile", type=_text, metavar="NAME", help=PROFILE_HELP)
     cli_group.add_argument("--websites", type=_names, metavar="A,B",
                            help='search only these websites of websites.toml, comma-separated (e.g. "justjoin.it")')
     kinds = {"count": (_count, "N"), "text": (_text, "MODEL")}
@@ -225,6 +229,7 @@ def main(argv=None):
             or flag_parsed["port"] is not None
             or flag_parsed["no_browser"]
             or flag_parsed["websites"]
+            or flag_parsed["profile"]
             or any(flag_parsed[s.name] is not None for s in SETTINGS_SPEC)
         ):
             parser.error("config cannot be combined with --cli, --web, update, or search options")
@@ -240,7 +245,7 @@ def main(argv=None):
 
     args = vars(parser.parse_args(raw_argv))
 
-    has_pipeline_opts = bool(args["websites"]) or any(args[s.name] is not None for s in SETTINGS_SPEC)
+    has_pipeline_opts = bool(args["websites"] or args["profile"]) or any(args[s.name] is not None for s in SETTINGS_SPEC)
     has_web_opts = args["host"] is not None or args["port"] is not None or args["no_browser"]
     has_update_opts = bool(args["dry_run"] or args["force"])
 
@@ -296,8 +301,11 @@ def main(argv=None):
         parser.error(f"with {given}: " + "; ".join(found))
     if args["websites"] and (found := configuration.select_websites(args["websites"])):
         parser.error("with --websites: " + "; ".join(found))
-    if overrides or args["websites"]:
-        chosen = [f"{s.name} = {args[s.name]}" for s in SETTINGS_SPEC if s.keys in overrides]
+    if args["profile"] and (found := configuration.select_profile(args["profile"])):
+        parser.error("with --profile: " + "; ".join(found))
+    if overrides or args["websites"] or args["profile"]:
+        chosen = [f"profile = {configuration.USER_PROFILE}"] if args["profile"] else []
+        chosen += [f"{s.name} = {args[s.name]}" for s in SETTINGS_SPEC if s.keys in overrides]
         if args["websites"]:
             chosen.append("websites = " + ", ".join(configuration.WEBSITES))
         print("[INFO] For this run: " + ", ".join(chosen))

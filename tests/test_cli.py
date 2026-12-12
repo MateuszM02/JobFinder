@@ -194,7 +194,7 @@ def test_help_works_without_your_data_and_lists_every_flag(data_root):
             "  help", "  version", "update [--force] [--dry-run]", "  doctor",
             "config [list|get|set|reset]", "  web",
             "-h, --help", "--version", "--cli", "--web", "--host", "--port", "--no-browser",
-            "--dry-run", "--force", "--websites", "--offers-to-scrape", "--offers-in-report",
+            "--dry-run", "--force", "--profile", "--websites", "--offers-to-scrape", "--offers-in-report",
             "--min-offers-for-report", "--max-pages-per-board", "--preselection-model", "--analysis-model",
         ):
             assert entry in result.stdout, f"missing {entry!r} in {flag} output"
@@ -207,3 +207,46 @@ def test_missing_your_data_is_explained(data_root):
     assert result.returncode == 1
     assert "settings.toml not found. Run install.ps1 / install.sh, or copy it from YourData.example/" in result.stderr
     assert "Traceback" not in result.stderr
+
+
+# ------------------------------------------------------------------ --profile
+@pytest.fixture
+def cpp_profile(monkeypatch):
+    """YourData/user_profile_cpp.toml next to user_profile.toml; the chosen profile is reset afterwards."""
+    monkeypatch.setattr(configuration, "USER_PROFILE", configuration.USER_PROFILE)
+    monkeypatch.setattr(configuration, "PROFILE_NAME", "")
+    path = configuration.YOUR_DATA_DIR / "user_profile_cpp.toml"
+    path.write_bytes(configuration.USER_PROFILE.read_bytes())
+    yield path
+    path.unlink()
+
+
+def test_profile_name_picks_user_profile_name_toml(pipeline, cpp_profile, capsys):
+    assert configuration.USER_PROFILE.name == "user_profile.toml" and configuration.PROFILE_NAME == ""  # default
+    assert cli.main(["--profile", "cpp"]) == 0
+    assert len(pipeline) == 1
+    assert configuration.USER_PROFILE == cpp_profile.resolve() and configuration.PROFILE_NAME == "cpp"
+    assert f"profile = {cpp_profile.resolve()}" in capsys.readouterr().out
+
+
+def test_profile_path_is_used_as_given(pipeline, cpp_profile, tmp_path):
+    other = tmp_path / "ml search.toml"
+    other.write_bytes(cpp_profile.read_bytes())
+    assert cli.main(["--cli", "--profile", str(other)]) == 0
+    assert configuration.USER_PROFILE == other.resolve() and configuration.PROFILE_NAME == "ml-search"
+
+
+def test_a_missing_profile_lists_the_ones_there_are(pipeline, cpp_profile, capsys):
+    err = error_of(capsys, "--profile", "ai")
+    assert "with --profile:" in err and "user_profile_ai.toml not found (profiles in YourData/: cpp)" in err
+    assert pipeline == []
+    assert "cannot be combined with CLI search options" in error_of(capsys, "--web", "--profile", "cpp")
+
+
+def test_the_report_name_ends_in_the_profile_name(monkeypatch, tmp_path):
+    import file_management
+
+    monkeypatch.setattr(file_management, "OFFERS_DIR", tmp_path)
+    assert file_management.generate_report_filename().stem[-6:].isdigit()   # default: ..._YYYYMMDD_HHMMSS
+    monkeypatch.setattr(file_management, "PROFILE_NAME", "cpp")
+    assert file_management.generate_report_filename().stem.endswith("_cpp")

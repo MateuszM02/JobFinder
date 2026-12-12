@@ -55,6 +55,7 @@ _job_finder() {
     '--host:bind host for web UI'
     '--port:bind port for web UI'
     '--no-browser:start web UI without opening a browser tab'
+    '--profile:use YourData/user_profile_NAME.toml or a .toml path'
     '--websites:comma-separated websites from websites.toml'
     '--offers-to-scrape:offers scraped across all boards'
     '--offers-in-report:max offers ranked in report'

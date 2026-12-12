@@ -166,8 +166,14 @@ A `settings.toml` from before the choice of AI (a `[claude]` section) still work
 job-finder --cli                                     # run the search pipeline using YourData/settings.toml
 job-finder --cli --offers-to-scrape 200              # a quick run on fewer offers
 job-finder --cli --websites justjoin.it              # only some of the websites in websites.toml
+job-finder --cli --profile cpp                       # YourData/user_profile_cpp.toml instead of user_profile.toml
 job-finder --help                                    # every option
 ```
+
+To search for several kinds of job, keep one profile per kind next to `user_profile.toml`, e.g.
+`YourData/user_profile_ai.toml` and `YourData/user_profile_cpp.toml`, and pick one with `--profile NAME`
+(or `--profile path/to/file.toml`). The report's name then ends in `_NAME`, so reports for different
+profiles are easy to tell apart. The web UI and `job-finder config` still edit `user_profile.toml`.
 
 A mistake is explained instead of starting the run, e.g.:
 
