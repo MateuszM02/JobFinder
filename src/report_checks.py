@@ -10,7 +10,7 @@ SHOWN_FIELDS = ("wynagrodzenie", "lokalizacja", "tryb_pracy")
 
 def amounts(text):
     """The amounts in a salary text: "10 000 - 15 000 PLN" -> {10000, 15000}. Small numbers (",00") are ignored."""
-    found = re.findall(r"\d{1,3}(?:[  .,]\d{3})+|\d+", text or "")
+    found = re.findall(r"\d{1,3}(?:[  .,]\d{3})+(?!\d)|\d+", text or "")  # "0 45000" is not 450
     return {n for n in (int(re.sub(r"\D", "", f)) for f in found) if n >= 100}
 
 

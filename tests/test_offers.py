@@ -228,3 +228,26 @@ def test_an_offer_page_about_other_offers_gives_no_description(monkeypatch, caps
     monkeypatch.setattr(web_scrapper, "scrape", lambda *a, **k: [{"title": "Senior Angular Developer", "description": "x"}])
     offer = web_scrapper.fetch_description({"link": "https://x.pl/1", "stanowisko": "Inference Engineer"})
     assert offer["opis"] == "" and "its 1 record(s) are about other offers" in capsys.readouterr().out
+
+
+def test_a_salary_range_from_number_columns_stays_two_amounts():
+    """nofluffjobs.com gives 30000.0 and 45000.0: "30000.0 45000.0" read as 30000 and 450, "130 160" as 130160."""
+    from report_checks import amounts
+    fields = {"stanowisko": ["title"], "wynagrodzenie": ["salary.from", "salary.to", "salary.currency", "salary.period"]}
+    monthly = to_offer({"url": "https://x.pl/1", "title": "Dev", "salary.from": 30000.0, "salary.to": 45000.0,
+                        "salary.currency": "PLN", "salary.period": "Month"}, fields)
+    hourly = to_offer({"url": "https://x.pl/2", "title": "Dev", "salary.from": 130, "salary.to": 160,
+                       "salary.currency": "PLN", "salary.period": "Hour"}, fields)
+    assert monthly["wynagrodzenie"] == "30000 - 45000 PLN Month"
+    assert amounts(monthly["wynagrodzenie"]) == amounts("30 000 - 45 000 PLN") == {30000, 45000}
+    assert amounts(hourly["wynagrodzenie"]) == {130, 160}
+
+
+def test_an_offer_in_several_cities_keeps_its_link():
+    """pracuj.pl: a one-city offer has "offers.offerAbsoluteUri", a several-city one "offers[0].offerAbsoluteUri"."""
+    fields = {"stanowisko": ["jobTitle"], "link": ["offers.offerAbsoluteUri"], "lokalizacja": ["offers.displayWorkplace"]}
+    offer = to_offer({"jobTitle": "Dev", "offers[0].offerAbsoluteUri": "https://www.pracuj.pl/praca/dev,oferta,1",
+                      "offers[0].displayWorkplace": "Wrocław", "offers[1].offerAbsoluteUri": "https://www.pracuj.pl/praca/dev,oferta,2",
+                      "offers[1].displayWorkplace": "Opole"}, fields)
+    assert offer["link"] == "https://www.pracuj.pl/praca/dev,oferta,1"
+    assert offer["lokalizacja"] == "Wrocław, Opole"

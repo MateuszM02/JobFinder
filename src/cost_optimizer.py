@@ -1,6 +1,6 @@
 """Bonus LLM token & cost optimizations (pure Python stdlib).
 
-1. Cross-board near-duplicate collapsing (same company + title + location + work mode across boards)
+1. Near-duplicate collapsing (same company + title, on one board in several cities or across boards)
    keeping the most informative offer without fabricating fields.
 2. Compact JSON serialization (no extra spaces, omitting empty fields in preselection batches)
    and description whitespace/length normalization before the strong analysis model.
@@ -25,25 +25,24 @@ def _richness(offer: dict) -> tuple[int, int, int]:
 
 
 def deduplicate_offers(offers: list[dict]) -> tuple[list[dict], int]:
-    """Collapse duplicate listings of the same job across different job boards.
+    """Collapse listings of the same job: one company's same title, posted per city or on several boards
+    (one application either way). Run it on offers that passed the location filter, so every copy fits.
 
     Only deduplicates when BOTH `firma` and `stanowisko` are non-empty (so synthetic or
     anonymous offers without company names are never mistakenly merged).
     Returns (deduplicated_offers, dropped_count).
     """
     kept: list[dict] = []
-    index_by_key: dict[tuple[str, str, str, str], int] = {}
+    index_by_key: dict[tuple[str, str], int] = {}
     dropped = 0
 
     for offer in offers:
-        company = fold_text(offer.get("firma") or "")
-        title = fold_text(offer.get("stanowisko") or "")
+        company = " ".join(re.findall(r"\w+", fold_text(offer.get("firma") or "")))
+        title = " ".join(re.findall(r"\w+", fold_text(offer.get("stanowisko") or "")))
         if not company or not title:
             kept.append(offer)
             continue
-        loc = fold_text(offer.get("lokalizacja") or "")
-        mode = fold_text(offer.get("tryb_pracy") or "")
-        key = (company, title, loc, mode)
+        key = (company, title)
         existing_idx = index_by_key.get(key)
         if existing_idx is None:
             index_by_key[key] = len(kept)
@@ -109,11 +108,11 @@ def estimate_pipeline_savings(offers: list[dict], profile: dict) -> dict:
     ]
     baseline_chars = len("\n".join(baseline_lines))
 
-    deduped, dedup_dropped = deduplicate_offers(offers)
-    report = filter_offers(deduped, profile)
+    report = filter_offers(offers, profile)
+    deduped, dedup_dropped = deduplicate_offers(report.kept)
     opt_lines = [
         f"{i}. {compact_json(compact_offer_for_preselection(o))}"
-        for i, o in enumerate(report.kept, 1)
+        for i, o in enumerate(deduped, 1)
     ]
     optimized_chars = len("\n".join(opt_lines))
 
@@ -126,7 +125,7 @@ def estimate_pipeline_savings(offers: list[dict], profile: dict) -> dict:
         "total_offers": len(offers),
         "dedup_dropped": dedup_dropped,
         "mandatory_rejected": len(report.rejected),
-        "sent_to_llm": len(report.kept),
+        "sent_to_llm": len(deduped),
         "rejection_counts": report.rejection_counts,
         "baseline_chars": baseline_chars,
         "optimized_chars": optimized_chars,

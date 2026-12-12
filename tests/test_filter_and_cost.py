@@ -318,3 +318,15 @@ def test_pipeline_token_savings_measured_for_preference_only_and_mandatory_modes
     assert mand_stats["sent_to_llm"] == 8
     assert mand_stats["optimized_est_tokens"] < mand_stats["baseline_est_tokens"]
     assert mand_stats["savings_pct"] > 70.0
+
+
+def test_the_same_job_in_another_city_or_on_another_board_is_kept_once():
+    """Vecten "...-remote" and "...-warszawa" on nofluffjobs; Capgemini on nofluffjobs and theprotocol.it."""
+    remote = _offer(id="https://n.com/vecten-remote", link="https://n.com/vecten-remote", firma="Vecten",
+                    stanowisko="AI-Native Engineer (Full-Stack / Agentic AI Engineer)", lokalizacja="Remote")
+    warsaw = _offer(id="https://n.com/vecten-warszawa", link="https://n.com/vecten-warszawa", firma="Vecten",
+                    stanowisko="AI-Native Engineer (Full-Stack / Agentic AI Engineer)", lokalizacja="Warszawa")
+    other_board = _offer(id="https://t.it/vecten", link="https://t.it/vecten", firma="VECTEN",
+                         stanowisko="AI-Native Engineer – Full-Stack / Agentic AI Engineer", lokalizacja="Wrocław, Kraków")
+    deduped, dropped = cost_optimizer.deduplicate_offers([remote, warsaw, other_board])
+    assert (len(deduped), dropped) == (1, 2)

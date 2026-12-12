@@ -85,10 +85,11 @@ def columns_of(records):
 
 def column_values(record, column):
     """The texts this column has in the record: text as it is, numbers as text, a true flag as the
-    column's own name ("remote"); false, empty and missing give nothing."""
-    found = []
+    column's own name ("remote"); false, empty and missing give nothing. One item and a list of them are
+    the same column: "offers.url" also reads "offers[0].url" (pracuj.pl: an offer in several cities)."""
+    found, wanted = [], column.replace("[]", "")
     for name, value in record.items():
-        if column_name(name) != column or value is None or value == "" or value is False:
+        if column_name(name).replace("[]", "") != wanted or value is None or value == "" or value is False:
             continue
         if value is True:
             text = column.rsplit(".", 1)[-1]
