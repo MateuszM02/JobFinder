@@ -34,6 +34,20 @@ def claude(monkeypatch):
     return fake
 
 
+def test_preselection_keeps_offers_in_list_best_first_and_the_rest_go_to_a_list_file(claude, monkeypatch, tmp_path):
+    monkeypatch.setattr(preselection, "LIST_MAX_COUNT", 30)
+    claude.pick = 30
+    kept = preselection.preselect_offers(offers(150), {})
+    assert len(kept) == 30 and kept[0]["stanowisko"] == "Job 0"
+    monkeypatch.setattr(file_management, "OFFERS_DIR", tmp_path)
+    monkeypatch.setattr(file_management, "PROFILE_NAME", "ai")
+    path = file_management.save_list(kept[10:], 11, stamp="20261212_120000")
+    assert path.name.endswith("_20261212_120000_ai_ranks11-30.txt")
+    text = path.read_text(encoding="utf-8")
+    assert text.startswith("Oferty 11-30: dane z ogłoszeń, bez streszczenia")
+    assert "[11]\n- Firma: \n- Stanowisko: Job 10\n" in text and "- Link: https://x.pl/29" in text and "[31]" not in text
+
+
 def test_few_offers_take_one_call(claude):
     kept = preselection.preselect_offers(offers(150), {"stanowisko": "Dev"})
     assert claude.batches == [150] and [o["stanowisko"] for o in kept] == [f"Job {n}" for n in range(10)]
@@ -135,3 +149,37 @@ def test_the_report_is_saved_in_found_jobs(tmp_path, monkeypatch, capsys):
     file_management.save_output("not JSON: the answer as it is")      # still saved, never lost
     texts = [path.read_text(encoding="utf-8") for path in (tmp_path / "FoundJobs").glob("*.txt")]
     assert "not JSON: the answer as it is" in texts
+
+
+# ------------------------------------------------------------------ the whole run (every step replaced)
+@pytest.fixture
+def run(monkeypatch, tmp_path):
+    """main.full_pipeline with fake steps: records what each step got. 25 preselected offers, report 10, list 25."""
+    import analyzer, configuration, llm, main  # noqa: E401
+    from WebScrappers import web_scrapper
+    seen = {}
+    monkeypatch.setattr(llm, "ai_problem", lambda: None)
+    monkeypatch.setattr(web_scrapper, "fetch_jobs", lambda profile: (seen.setdefault("fetched", True), offers(40))[1])
+    monkeypatch.setattr(preselection, "preselect_offers", lambda found, profile: found[:25])
+    monkeypatch.setattr(web_scrapper, "add_descriptions", lambda kept: [o.setdefault("opis", "x") for o in kept])
+    monkeypatch.setattr(analyzer, "analyze_offers", lambda kept, profile: (seen.setdefault("report", kept), (None, "{}"))[1])
+    monkeypatch.setattr(file_management, "OFFERS_DIR", tmp_path)
+    monkeypatch.setattr(configuration, "LIST_MAX_COUNT", 25)
+    seen["main"], seen["dir"] = main, tmp_path
+    return seen
+
+
+def test_the_report_gets_the_first_offers_and_a_list_file_the_rest(run):
+    run["main"].full_pipeline()
+    assert [o["stanowisko"] for o in run["report"]] == [f"Job {n}" for n in range(10)]
+    names = sorted(p.name for p in run["dir"].iterdir())
+    assert len(names) == 2 and names[1].endswith("_ranks11-25.txt") and names[0][:-4] in names[1]   # one run, one stamp
+    assert "[25]\n- Firma: \n- Stanowisko: Job 24" in (run["dir"] / names[1]).read_text(encoding="utf-8")
+
+
+def test_an_ai_that_is_not_logged_in_stops_the_run_before_scraping(run, monkeypatch):
+    import llm
+    monkeypatch.setattr(llm, "ai_problem", lambda: "Claude: Claude CLI is not logged in. Run: claude auth login")
+    with pytest.raises(RuntimeError, match="nothing was searched: Claude: Claude CLI is not logged in"):
+        run["main"].full_pipeline()
+    assert "fetched" not in run

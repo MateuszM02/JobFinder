@@ -12,10 +12,11 @@ import threading
 CLI = Path(__file__).resolve().parent / "cli.py"
 _LABEL = re.compile(r"^\[(STEP \d+/\d+|INFO|WARNING|ERROR)\]\s*")
 _SAVED = re.compile(r"Saved results to (.+\.txt)\s*$")
+_LISTED = re.compile(r"Saved offers \d+-\d+ \(no summary\) to (.+\.txt)\s*$")
 
 _lock = threading.Lock()
 _proc = None
-_run = {"state": "idle", "profile": "", "started": None, "lines": [], "report": None, "exit_code": None}
+_run = {"state": "idle", "profile": "", "started": None, "lines": [], "report": None, "list": None, "exit_code": None}
 
 
 def label(line):
@@ -43,6 +44,8 @@ def _follow(proc):
             _add(level, text)
             if m := _SAVED.search(line):
                 _run["report"] = Path(m.group(1)).name
+            elif m := _LISTED.search(line):
+                _run["list"] = Path(m.group(1)).name
     code = proc.wait()
     with _lock:
         _run["exit_code"] = code
@@ -69,7 +72,7 @@ def start(profile_name=""):
         _proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                                  errors="replace", bufsize=1, cwd=str(CLI.parent.parent), env=env, **group)
         _run.update(state="running", profile=profile_name, started=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                    lines=[], report=None, exit_code=None)
+                    lines=[], report=None, list=None, exit_code=None)
         _add("INFO", "Online search started: job-finder " + " ".join(cmd[3:]))
     threading.Thread(target=_follow, args=(_proc,), daemon=True).start()
     return []

@@ -19,7 +19,7 @@ from criteria_engine import (
     normalize_criteria,
     validate_criteria_config,
 )
-from settings_spec import SETTINGS_SPEC, problem_with
+from settings_spec import SETTINGS_SPEC, list_problems, problem_with
 from urllib.parse import urlsplit
 
 
@@ -170,7 +170,8 @@ def validate_settings(settings: dict) -> list[str]:
                 break
             value = value[key]
         if value is None:
-            found.append(f"{setting.name} is missing")
+            if not setting.optional:
+                found.append(f"{setting.name} is missing")
         elif problem := problem_with(setting, value):
             found.append(problem)
     if not found:
@@ -181,6 +182,7 @@ def validate_settings(settings: dict) -> list[str]:
             found.append(f"offers_in_report ({report}) can't be more than offers_to_scrape ({scrape})")
         if minimum > report:
             found.append(f"min_offers_for_report ({minimum}) can't be more than offers_in_report ({report})")
+        found += list_problems(settings)
     return found
 
 
@@ -232,6 +234,7 @@ def serialize_settings_toml(settings: dict) -> str:
         "# JobFinder search settings (editable via CLI, TOML, or `job-finder --web`).",
         f"offers_to_scrape = {int(settings['offers_to_scrape'])}",
         f"offers_in_report = {int(settings['offers_in_report'])}",
+        *([f"offers_in_list = {int(settings['offers_in_list'])}"] if settings.get("offers_in_list") else []),
         f"min_offers_for_report = {int(settings['min_offers_for_report'])}",
         f"max_pages_per_board = {int(settings['max_pages_per_board'])}",
         "",

@@ -22,6 +22,7 @@ _job_finder() {
   config_keys=(
     'offers_to_scrape:offers scraped across all job boards'
     'offers_in_report:max offers kept for final report'
+    'offers_in_list:best offers kept in all, the rest listed without summary'
     'min_offers_for_report:minimum kept offers required to write a report'
     'max_pages_per_board:max listing pages scraped per board'
     'llm.preselection_model:fast model for preselection & schema matching'
@@ -59,6 +60,7 @@ _job_finder() {
     '--websites:comma-separated websites from websites.toml'
     '--offers-to-scrape:offers scraped across all boards'
     '--offers-in-report:max offers ranked in report'
+    '--offers-in-list:best offers kept in all, the rest listed without summary'
     '--min-offers-for-report:minimum kept offers to write report'
     '--max-pages-per-board:pages scraped per board'
     '--preselection-model:preselection AI model'

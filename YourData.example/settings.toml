@@ -8,6 +8,11 @@ offers_to_scrape = 1000
 # How many of them the AI keeps and describes in the report.
 offers_in_report = 10
 
+# How many of the best offers to keep in all (at most 100): the first offers_in_report are described in
+# the report, the rest are listed in a second file (..._ranks11-30.txt) with their data and no summary.
+# Left out, it is offers_in_report: no second file.
+# offers_in_list = 30
+
 # If the AI keeps fewer offers than this, no report is written.
 min_offers_for_report = 5
 
