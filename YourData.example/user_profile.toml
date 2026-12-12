@@ -13,8 +13,8 @@ wynagrodzenie = "8000 PLN b2b lub umowa o pracę"
 # Where you can work.
 lokalizacja = "Wrocław"
 
-# Remote, hybrid or in the office.
-tryb_pracy = "Zdalnie lub hybrydowo we Wrocławiu"
+# The work modes you accept: any of "remote", "hybrid", "office" (hybrid and office in your city above).
+tryb_pracy = ["remote", "hybrid"]
 
 # Anything else that matters to you. Several lines are fine between the triple quotes.
 preferencje = """

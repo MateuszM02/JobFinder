@@ -277,6 +277,27 @@ def extract_work_modes(text: str) -> set[str]:
     return found
 
 
+WORK_MODES = ("remote", "hybrid", "office")   # what a profile's tryb_pracy picks from ("office" = onsite)
+
+
+def profile_work_modes(value) -> list[str]:
+    """The work modes a profile allows, in WORK_MODES order: from its list (["remote", "office"]) or
+    from a text written before the list existed ("Zdalnie lub hybrydowo")."""
+    if isinstance(value, list):
+        picked = {v.strip().lower() for v in value if isinstance(v, str)}
+    else:
+        picked = {"office" if mode == "onsite" else mode for mode in extract_work_modes(value or "")}
+    return [mode for mode in WORK_MODES if mode in picked]
+
+
+def work_mode_problem(value) -> str | None:
+    """Why tryb_pracy is not a valid choice of work modes, or None."""
+    modes = profile_work_modes(value)
+    if not modes or (isinstance(value, list) and len(modes) != len(value)):
+        return f'tryb_pracy must pick from "remote", "hybrid", "office", e.g. tryb_pracy = ["remote", "hybrid"] (it is {value!r})'
+    return None
+
+
 def extract_contract_types(text: str) -> set[str]:
     folded = fold_text(text)
     if not folded:
@@ -590,8 +611,7 @@ def _eval_lokalizacja(offer: dict, profile: dict, cfg: dict) -> CriterionDecisio
 
 
 def _eval_tryb_pracy(offer: dict, profile: dict, cfg: dict) -> CriterionDecision:
-    wanted = (profile.get("tryb_pracy") or "").strip()
-    allowed_modes = extract_work_modes(wanted)
+    allowed_modes = {"onsite" if m == "office" else m for m in profile_work_modes(profile.get("tryb_pracy"))}
     if not allowed_modes:
         return CriterionDecision("tryb_pracy", cfg["mode"], "skipped", None, cfg["weight"], "no target work mode configured")
 

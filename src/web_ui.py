@@ -449,6 +449,7 @@ const state = {
 
 const QUICK_BOARDS = ["bulldogjob.pl", "justjoin.it", "nofluffjobs.com", "pracuj.pl", "theprotocol.it", "solid.jobs"];
 const SENIORITY_OPTIONS = ["intern", "junior", "mid", "senior", "lead"];
+const WORK_MODE_OPTIONS = [{ id: "remote", label: "Remote" }, { id: "hybrid", label: "Hybrid" }, { id: "office", label: "Office" }];
 const CONTRACT_OPTIONS = [
   { id: "b2b", label: "B2B" },
   { id: "uop", label: "UoP (Permanent)" },
@@ -461,7 +462,7 @@ const CORE_META = [
   { key: "technologie", title: "Technologies (technologie)", kind: "list", placeholder: "Comma-separated: Python, SQL, Django, Docker" },
   { key: "wynagrodzenie", title: "Salary Expectation (wynagrodzenie)", kind: "text", placeholder: "e.g. 8000 PLN b2b lub umowa o pracę" },
   { key: "lokalizacja", title: "Location / City (lokalizacja)", kind: "text", placeholder: "e.g. Wrocław" },
-  { key: "tryb_pracy", title: "Work Mode (tryb_pracy)", kind: "text", placeholder: "e.g. Zdalnie lub hybrydowo we Wrocławiu" },
+  { key: "tryb_pracy", title: "Work Mode (tryb_pracy)", kind: "modes" },
   { key: "preferencje", title: "Additional Preferences (preferencje)", kind: "textarea", placeholder: "Free-text preferences (mentoring, domain, team size...)" },
 ];
 
@@ -541,6 +542,9 @@ function renderCoreCriteria() {
           </select>
           <input type="number" min="1" max="20" value="${minMatch}" data-tech-min-match style="width:72px; ${mm === "min" ? "" : "display:none;"}">
         </div>`;
+    } else if (meta.kind === "modes") {
+      const picked = Array.isArray(state.profile[meta.key]) ? state.profile[meta.key] : [];
+      inputHtml = `<div class="chips">${WORK_MODE_OPTIONS.map(m => `<label class="toggle-pill"><input type="checkbox" data-profile-mode="${meta.key}" value="${m.id}" ${picked.includes(m.id) ? "checked" : ""}> ${m.label}</label>`).join("")}</div>`;
     } else {
       inputHtml = `<input type="text" data-profile-field="${meta.key}" value="${escapeHtml(state.profile[meta.key] || "")}" placeholder="${escapeHtml(meta.placeholder)}">`;
     }
@@ -703,6 +707,13 @@ function bindCriteriaEvents(container) {
   container.querySelectorAll("[data-profile-list]").forEach(inp => {
     inp.addEventListener("input", () => {
       state.profile[inp.dataset.profileList] = inp.value.split(",").map(s => s.trim()).filter(Boolean);
+      setDirty(true);
+    });
+  });
+  container.querySelectorAll("[data-profile-mode]").forEach(cb => {
+    cb.addEventListener("change", () => {
+      const key = cb.dataset.profileMode;
+      state.profile[key] = Array.from(container.querySelectorAll(`[data-profile-mode="${key}"]:checked`)).map(x => x.value);
       setDirty(true);
     });
   });

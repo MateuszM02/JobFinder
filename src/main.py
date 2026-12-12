@@ -34,7 +34,7 @@ def full_pipeline():
     # 1. Profil i ustawienia (najpierw, żeby błąd w nich nie czekał na pobranie ofert)
     step(1, f"Reading your profile ({config.USER_PROFILE.parent.name}/{config.USER_PROFILE.name}), settings and websites")
     user_profile = load_user_profile()
-    print(f"[INFO] Looking for: {user_profile['stanowisko']} ({user_profile['lokalizacja']}, {user_profile['tryb_pracy']})")
+    print(f"[INFO] Looking for: {user_profile['stanowisko']} ({user_profile['lokalizacja']}, {', '.join(user_profile['tryb_pracy'])})")
     print(f"[INFO] Websites: {', '.join(config.WEBSITES)}")
     listed = f", {config.LIST_MAX_COUNT} kept in all" if config.LIST_MAX_COUNT > config.SUMMARIZE_MAX_COUNT else ""
     print(f"[INFO] Settings: {config.OFFERS_MAX_COUNT} offers to scrape, {config.SUMMARIZE_MAX_COUNT} kept for the report{listed}, "

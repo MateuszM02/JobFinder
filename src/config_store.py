@@ -17,7 +17,9 @@ from criteria_engine import (
     CORE_CRITERIA,
     DEFAULT_WEIGHTS,
     normalize_criteria,
+    profile_work_modes,
     validate_criteria_config,
+    work_mode_problem,
 )
 from settings_spec import SETTINGS_SPEC, list_problems, problem_with
 from urllib.parse import urlsplit
@@ -216,6 +218,9 @@ def validate_profile(profile: dict) -> list[str]:
     for field in ("stanowisko", "wynagrodzenie", "lokalizacja", "tryb_pracy", "preferencje"):
         if field not in profile:
             found.append(f"{field} is missing")
+        elif field == "tryb_pracy":
+            if problem := work_mode_problem(profile[field]):
+                found.append(problem)
         elif not isinstance(profile[field], str):
             found.append(f"{field} must be text")
     techs = profile.get("technologie")
@@ -263,7 +268,7 @@ def serialize_profile_toml(profile: dict) -> str:
         f"technologie = {_toml_str_list(techs)}",
         f"wynagrodzenie = {_toml_str(profile.get('wynagrodzenie', '').strip())}",
         f"lokalizacja = {_toml_str(profile.get('lokalizacja', '').strip())}",
-        f"tryb_pracy = {_toml_str(profile.get('tryb_pracy', '').strip())}",
+        f"tryb_pracy = {_toml_str_list(profile_work_modes(profile.get('tryb_pracy')))}",
         f"preferencje = {_toml_multiline_or_str(profile.get('preferencje', '').strip())}",
     ]
 
@@ -320,9 +325,11 @@ def load_all_config(profile_name: str = "") -> dict:
 
     profile_toml = path.read_text(encoding="utf-8")
     profile = tomllib.loads(profile_toml)
-    for k in ("stanowisko", "wynagrodzenie", "lokalizacja", "tryb_pracy", "preferencje"):
+    for k in ("stanowisko", "wynagrodzenie", "lokalizacja", "preferencje"):
         if isinstance(profile.get(k), str):
             profile[k] = profile[k].strip()
+    if "tryb_pracy" in profile and not work_mode_problem(profile["tryb_pracy"]):
+        profile["tryb_pracy"] = profile_work_modes(profile["tryb_pracy"])   # a text from older profiles too
     if isinstance(profile.get("technologie"), list):
         profile["technologie"] = [t.strip() for t in profile["technologie"] if isinstance(t, str) and t.strip()]
 

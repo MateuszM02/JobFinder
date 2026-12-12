@@ -41,6 +41,7 @@ def test_text_is_trimmed_and_multiline_preferences_kept(profile):
     (lambda t: t.replace('["Python", "SQL"]', '"Python, SQL"'), 'technologie must be a list, e.g. technologie = ["Python", "SQL"]'),
     (lambda t: t.replace('["Python", "SQL"]', '["Python", 3]'), "technologie must be a list"),
     (lambda t: t.replace('wynagrodzenie = "8000 PLN"', "wynagrodzenie = 8000"), "wynagrodzenie must be text in quotes"),
+    (lambda t: t.replace('"Zdalnie"', '["remote", "beach"]'), 'tryb_pracy must pick from "remote", "hybrid", "office"'),
 ])
 def test_a_wrong_field_is_named(profile, change, message):
     profile.write_text(change(GOOD), encoding="utf-8")
@@ -55,3 +56,28 @@ def test_broken_toml_and_a_missing_file_are_explained(profile):
     profile.write_text('stanowisko = "unclosed\n', encoding="utf-8")
     with pytest.raises(SystemExit, match="user_profile.toml has an error"):
         load_user_profile()
+
+
+def test_work_modes_are_picked_from_a_list_and_older_texts_still_load(profile):
+    from criteria_engine import _eval_tryb_pracy
+
+    profile.write_text(GOOD.replace('"Zdalnie"', '["office", "remote"]'), encoding="utf-8")
+    assert load_user_profile()["tryb_pracy"] == ["remote", "office"]
+    profile.write_text(GOOD.replace('"Zdalnie"', '"Zdalnie albo we Wrocławiu (hybrydowo lub stacjonarnie)"'), encoding="utf-8")
+    data = load_user_profile()
+    assert data["tryb_pracy"] == ["remote", "hybrid", "office"]
+    cfg = {"mode": "mandatory", "weight": 10}
+    assert _eval_tryb_pracy({"tryb_pracy": "Praca stacjonarna"}, data, cfg).status == "pass"
+    assert _eval_tryb_pracy({"tryb_pracy": "hybrid"}, data | {"tryb_pracy": ["remote"]}, cfg).status == "fail"
+
+
+def test_the_web_ui_saves_work_modes_as_a_list():
+    import tomllib
+
+    from config_store import serialize_profile_toml, validate_profile
+
+    picked = {"stanowisko": "Dev", "technologie": ["Python"], "wynagrodzenie": "", "lokalizacja": "Wrocław",
+              "tryb_pracy": ["hybrid", "remote"], "preferencje": ""}
+    assert tomllib.loads(serialize_profile_toml(picked))["tryb_pracy"] == ["remote", "hybrid"]
+    assert validate_profile(picked) == []
+    assert any("tryb_pracy must pick" in p for p in validate_profile(picked | {"tryb_pracy": []}))

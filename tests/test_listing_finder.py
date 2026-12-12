@@ -157,10 +157,18 @@ def test_listings_are_found_once_then_kept(cache_file, capsys):
     assert len(find.calls) == 1
     saved = json.loads(cache_file.read_text(encoding="utf-8"))
     assert saved["www.jobs.pl"]["listings"] == {
-        "for": {"stanowisko": "Junior AI Developer", "technologie": ["Python", "PyTorch"], "lokalizacja": "Wrocław lub Opole", "tryb_pracy": "Zdalnie"},
+        "for": {"stanowisko": "Junior AI Developer", "technologie": ["Python", "PyTorch"], "lokalizacja": "Wrocław lub Opole", "tryb_pracy": ["remote"]},
         "urls": ["https://jobs.pl/s/city,Wroclaw", "https://jobs.pl/s/city,Remote"]}
     out = capsys.readouterr().out
     assert "looking for its listing pages that fit your search" in out and "listing pages known from schema_cache.json" in out
+
+
+def test_listings_kept_when_work_mode_was_text_are_still_used(cache_file):
+    """tryb_pracy became a list: a search kept as "Zdalnie lub hybrydowo" must not cost new AI calls."""
+    find = finder(["https://jobs.pl/a"])
+    listings_for("jobs.pl", PROFILE | {"tryb_pracy": "Zdalnie lub hybrydowo"}, find=find)
+    listings_for("jobs.pl", PROFILE | {"tryb_pracy": ["remote", "hybrid"]}, find=find)
+    assert len(find.calls) == 1
 
 
 @pytest.mark.parametrize("field, value", [("lokalizacja", "Kraków"), ("tryb_pracy", "Biuro"), ("stanowisko", "Senior"), ("technologie", ["Go"])])
