@@ -20,7 +20,7 @@ def step(number, text):
 
 def full_pipeline():
     from analyzer import analyze_offers  # noqa: PLC0415
-    from llm import ai_problem, describe_totals, reset_totals  # noqa: PLC0415
+    from llm import describe_totals, ensure_ai_ready, reset_totals  # noqa: PLC0415
     from file_management import load_user_profile, save_list, save_output  # noqa: PLC0415
     from preselection import preselect_offers  # noqa: PLC0415
     from report_checks import check_report  # noqa: PLC0415
@@ -39,7 +39,7 @@ def full_pipeline():
     listed = f", {config.LIST_MAX_COUNT} kept in all" if config.LIST_MAX_COUNT > config.SUMMARIZE_MAX_COUNT else ""
     print(f"[INFO] Settings: {config.OFFERS_MAX_COUNT} offers to scrape, {config.SUMMARIZE_MAX_COUNT} kept for the report{listed}, "
           f"models: {config.PRESELECTION_MODEL} (preselection), {config.ANALYSIS_MODEL} (report)")
-    if problem := ai_problem():   # before minutes of scraping, not after them
+    if problem := ensure_ai_ready():   # before minutes of scraping; a logged-out CLI gets its login window
         raise RuntimeError(f"the AI is not ready, so nothing was searched: {problem}")
     print("[INFO] AI: ready (logged in)")
 

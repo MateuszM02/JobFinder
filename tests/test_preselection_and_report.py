@@ -158,7 +158,7 @@ def run(monkeypatch, tmp_path):
     import analyzer, configuration, llm, main  # noqa: E401
     from WebScrappers import web_scrapper
     seen = {}
-    monkeypatch.setattr(llm, "ai_problem", lambda: None)
+    monkeypatch.setattr(llm, "ensure_ai_ready", lambda: None)
     monkeypatch.setattr(web_scrapper, "fetch_jobs", lambda profile: (seen.setdefault("fetched", True), offers(40))[1])
     monkeypatch.setattr(preselection, "preselect_offers", lambda found, profile: found[:25])
     monkeypatch.setattr(web_scrapper, "add_descriptions", lambda kept: [o.setdefault("opis", "x") for o in kept])
@@ -179,7 +179,48 @@ def test_the_report_gets_the_first_offers_and_a_list_file_the_rest(run):
 
 def test_an_ai_that_is_not_logged_in_stops_the_run_before_scraping(run, monkeypatch):
     import llm
-    monkeypatch.setattr(llm, "ai_problem", lambda: "Claude: Claude CLI is not logged in. Run: claude auth login")
+    monkeypatch.setattr(llm, "ensure_ai_ready", lambda: "Claude: Claude CLI is not logged in. Run: claude auth login")
     with pytest.raises(RuntimeError, match="nothing was searched: Claude: Claude CLI is not logged in"):
         run["main"].full_pipeline()
     assert "fetched" not in run
+
+
+# ------------------------------------------------------------------ logging in to the AI before a search
+LOGGED_OUT = "Claude: Claude CLI is not logged in. Run: claude auth login"
+
+
+@pytest.fixture
+def login(monkeypatch):
+    """ai_problem answers from a queue; subprocess.run (the login window) is recorded, never started."""
+    import llm
+    state = {"answers": [], "runs": []}
+    monkeypatch.setattr(llm, "ai_problem", lambda: state["answers"].pop(0))
+    monkeypatch.setattr(llm.shutil, "which", lambda name: f"C:/bin/{name}.cmd")
+    monkeypatch.setattr(llm.subprocess, "run", lambda args, **kw: state["runs"].append((args, kw)))
+    return state
+
+
+def test_a_logged_out_cli_gets_its_login_in_a_new_window_then_the_search_goes_on(login, capsys):
+    import llm
+    login["answers"] = [LOGGED_OUT, None]
+    assert llm.ensure_ai_ready() is None
+    (args, kw), = login["runs"]
+    assert args == ["C:/bin/claude.cmd", "auth", "login"] and kw["timeout"] == llm.LOGIN_TIMEOUT
+    if llm.os.name == "nt":
+        assert kw["creationflags"] == llm.subprocess.CREATE_NEW_CONSOLE
+    out = capsys.readouterr().out
+    assert "Opening its login (claude auth login) in a new window" in out and "[INFO] AI: logged in" in out
+
+
+def test_a_login_that_did_not_work_is_reported(login):
+    import llm
+    login["answers"] = [LOGGED_OUT, LOGGED_OUT]
+    assert llm.ensure_ai_ready() == LOGGED_OUT
+
+
+@pytest.mark.parametrize("problem", [None, "No AI chosen yet. Run: intelligent-web-scraper provider",
+                                     "Gemini: no API key. Run: rm -rf /"])
+def test_only_the_known_login_commands_are_ever_started(login, problem):
+    import llm
+    login["answers"] = [problem]
+    assert llm.ensure_ai_ready() == problem and login["runs"] == []
