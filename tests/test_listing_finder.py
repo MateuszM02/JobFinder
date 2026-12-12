@@ -269,3 +269,12 @@ def test_a_failed_ai_call_says_why(monkeypatch):
         args, 1, "", "Codex CLI is not logged in. Run: codex login\n"))
     with pytest.raises(llm.LLMError, match="AI call failed \\(exit code 1\\): Codex CLI is not logged in"):
         llm.run_llm("fast", "x")
+
+
+def test_the_main_page_with_a_trailing_slash_is_not_read_again():
+    """nofluffjobs.com links "https://nofluffjobs.com/": the AI chose it to read next, an AI call for nothing."""
+    pages = {"https://jobs.pl": [{"url": "https://jobs.pl/", "text": "Home"}, {"url": "https://jobs.pl/#top", "text": "Top"},
+                                 {"url": "https://jobs.pl/offers/", "text": "Job offers"}]}
+    claude = Claude(pick=("Job offers",))
+    assert find_listings("jobs.pl", PROFILE, read=Reader(pages), ask=claude) == ["https://jobs.pl/offers"]
+    assert [(url, read) for url, _, read in claude.asked[0]] == [("https://jobs.pl", True), ("https://jobs.pl/offers", False)]

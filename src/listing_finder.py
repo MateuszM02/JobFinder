@@ -136,6 +136,8 @@ def find_listings(site, profile, read=read_links, ask=ask_ai, avoid=()):
                 if not isinstance(link, dict):
                     continue
                 link_url = link.get("url")
+                if isinstance(link_url, str):   # "https://site/" and "https://site/#jobs" are the page already read
+                    link_url = link_url.split("#")[0].rstrip("/")
                 if isinstance(link_url, str) and host(link_url) == site and link_url not in avoid:
                     links.setdefault(link_url, link.get("text") or "")
         if not read_pages:
