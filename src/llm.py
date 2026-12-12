@@ -45,6 +45,8 @@ def run_llm(model, stdin_text, timeout=LLM_TIMEOUT):
         reply = {}
     if result.returncode != 0 or not isinstance(reply, dict) or "text" not in reply:
         detail = (result.stderr or result.stdout or "").strip()[-500:]
+        if any(word in detail.lower() for word in ("authenticate", "not logged in", "oauth", "api key")):
+            detail += " -> log in to the AI's CLI again in a terminal (Claude: claude auth login), then search again"
         raise LLMError(f"AI call failed (exit code {result.returncode}): {detail}")
 
     usage = reply.get("usage", {})
@@ -52,6 +54,23 @@ def run_llm(model, stdin_text, timeout=LLM_TIMEOUT):
     with _TOTALS_LOCK:
         TOTALS.setdefault(reply.get("model", model), Counter()).update(calls=1, input=tokens_in, output=tokens_out)
     return reply["text"], usage
+
+
+def ai_problem(timeout=45):
+    """None when the chosen AI is ready (its CLI logged in, or its key set), else what to do, e.g. "Claude:
+    Claude CLI is not logged in. Run: claude auth login". Asks `intelligent-web-scraper doctor` (no AI call)."""
+    command = shutil.which(SCRAPER_COMMAND)
+    if not command:
+        return f"'{SCRAPER_COMMAND}' not found. Run install.ps1 / install.sh."
+    try:
+        result = subprocess.run([command, "doctor"], capture_output=True, text=True, encoding="utf-8",
+                                errors="replace", timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return f"'{SCRAPER_COMMAND} doctor' gave no answer in {timeout} s"
+    line = next((ln.strip() for ln in result.stdout.splitlines() if "AI:" in ln), "")
+    if line.lower().startswith("[ok]"):
+        return None
+    return line.split("AI:", 1)[1].strip() if line else f"'{SCRAPER_COMMAND} doctor' did not report the AI"
 
 
 def extract_json(text):
