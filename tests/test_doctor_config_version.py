@@ -113,6 +113,17 @@ def test_doctor_surfaces_actual_ai_and_browser_warnings_not_version_line(isolate
     assert "[WARN] browser" in out
 
 
+def test_doctor_fails_ai_that_is_not_logged_in_even_when_the_scraper_doctor_exits_0(isolated_env, monkeypatch, capsys):
+    monkeypatch.setattr(doctor, "_completion_status", lambda: ("OK", "configured (test)"))
+    monkeypatch.setattr(doctor.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(doctor, "_run_probe", lambda cmd, timeout=15: (True, (
+        "[warn] AI: Claude: Claude CLI is not logged in. Run: claude auth login\n[ok]   Browser tier: Chromium is installed\n")
+        if "doctor" in cmd else "ok 1.0"))
+    cli.main(["doctor"])
+    ai_line = next(line for line in capsys.readouterr().out.splitlines() if " ai " in line)
+    assert ai_line.startswith("[FAIL]") and ai_line.endswith("Claude: Claude CLI is not logged in. Run: claude auth login")
+
+
 def test_config_cli_list_get_set_reset_roundtrip(isolated_env, capsys):
     data_root, _ = isolated_env
 

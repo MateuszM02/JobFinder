@@ -136,11 +136,13 @@ def run_doctor(repo_root: Path = PROJECT_DIR) -> int:
             lines = [ln.strip() for ln in doc_out.splitlines() if ln.strip()]
             ai_line = next((ln for ln in lines if "AI:" in ln), "")
             browser_line = next((ln for ln in lines if "Browser tier:" in ln), "")
-            if doc_ok:
-                report("OK", "ai", ai_line or "intelligent-web-scraper doctor passed")
-            elif ai_line:
-                detail = ai_line.split("]", 1)[-1].strip() if "]" in ai_line else ai_line
-                report("FAIL", "ai", detail)
+            if ai_line:   # its doctor exits 0 with "[warn] AI: ... is not logged in": judge the line, not the exit code
+                if ai_line.lower().startswith("[ok]"):
+                    report("OK", "ai", ai_line)
+                else:
+                    report("FAIL", "ai", ai_line.split("]", 1)[-1].strip() if "]" in ai_line else ai_line)
+            elif doc_ok:
+                report("OK", "ai", "intelligent-web-scraper doctor passed")
             else:
                 bad_lines = [ln for ln in lines if ln.lower().startswith(("[warn]", "[fail]", "error"))]
                 detail = bad_lines[0] if bad_lines else (lines[-1] if lines else "check failed")
