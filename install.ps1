@@ -111,10 +111,10 @@ if (-not (Test-Path -LiteralPath $jfPy)) {
 if ($jfPy -and (Test-Path -LiteralPath $jfPy)) {
     $env:PYTHONPATH = Join-Path $here "src"
     $pyCode = @"
-import json, pathlib, sys
+import json, os, pathlib, sys
 import updater
 root = pathlib.Path(sys.argv[1])
-prev_raw = sys.argv[2].strip() if len(sys.argv) > 2 else ''
+prev_raw = os.environ.get('JOB_FINDER_PREV_META', '').strip()
 prev = json.loads(prev_raw) if prev_raw else {}
 cur = updater.write_installed_version_info(root)
 prev_ver = str(prev.get('version') or '')
@@ -134,7 +134,12 @@ if notes and (not prev_ver or prev_ver != cur['version']):
     for item in notes:
         print(f'  - {item}')
 "@
-    & $jfPy -c $pyCode $here $prevMetaJson
+    # Windows PowerShell 5.1 drops the double quotes inside arguments to programs, which broke this code
+    # and the JSON: both go through environment variables instead.
+    $env:JOB_FINDER_INSTALL_PY = $pyCode
+    $env:JOB_FINDER_PREV_META = $prevMetaJson
+    & $jfPy -c "import os; exec(os.environ['JOB_FINDER_INSTALL_PY'])" $here
+    Remove-Item Env:JOB_FINDER_INSTALL_PY, Env:JOB_FINDER_PREV_META -ErrorAction SilentlyContinue
 }
 
 # Reports used to be saved in %USERPROFILE%\.config\jobs\offers; they belong in FoundJobs\ now.
