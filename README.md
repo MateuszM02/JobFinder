@@ -157,6 +157,7 @@ has a `job-finder` option that overrides it for one run, without changing the fi
 | Setting | Option | Default | Meaning |
 |---|---|---|---|
 | `offers_to_scrape` | `--offers-to-scrape N` | `1000` | Offers scraped from all job boards together (shared evenly) |
+| `batch` | `--batch N` | `1` | Which `offers_to_scrape` offers: 1 = offers 1-1000, 2 = 1001-2000, ... (each website's next share; its earlier pages are scraped again, without AI calls) |
 | `offers_in_report` | `--offers-in-report N` | `10` | Offers the AI keeps and describes in the report |
 | `offers_in_list` | `--offers-in-list N` | `offers_in_report` | Best offers kept in all (at most 100). Those past `offers_in_report` are saved, ranked, in a second file `..._ranksA-B.txt` with their listing data (title, company, salary, technologies, location, work mode, link) and no summary. Optional |
 | `min_offers_for_report` | `--min-offers-for-report N` | `5` | Fewer kept offers than this: no report |
@@ -170,6 +171,7 @@ A `settings.toml` from before the choice of AI (a `[claude]` section) still work
 ```sh
 job-finder --cli                                     # run the search pipeline using YourData/settings.toml
 job-finder --cli --offers-to-scrape 200              # a quick run on fewer offers
+job-finder --cli --batch 2                           # the next offers past the ones the last run showed
 job-finder --cli --websites justjoin.it              # only some of the websites in websites.toml
 job-finder --cli --profile cpp                       # YourData/user_profile_cpp.toml instead of user_profile.toml
 job-finder --help                                    # every option
@@ -225,6 +227,7 @@ the links shown, so it can only choose addresses that really are on the website:
 
 They are read in this order until the website's share of `offers_to_scrape` is reached. They are looked
 for again when your role, technologies, location or work mode change, and when they stop giving offers.
+A website keeps the listing pages of its last 10 searches, so switching between profiles asks the AI nothing.
 
 **Which column is what.** Websites name their columns differently (`title` or `position`, `company` or
 `company.name`). The first time a website shows columns JobFinder has not seen, the AI matches them

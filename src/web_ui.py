@@ -310,6 +310,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
             <input type="number" id="set-offers-to-scrape" min="1" step="1">
           </div>
           <div>
+            <label for="set-batch">batch (1 = the first offers_to_scrape offers, 2 = the next ones, ...): <span id="batch-range"></span></label>
+            <input type="number" id="set-batch" min="1" step="1">
+          </div>
+          <div>
             <label for="set-offers-in-report">offers_in_report (kept &amp; described in report)</label>
             <input type="number" id="set-offers-in-report" min="1" step="1">
           </div>
@@ -736,6 +740,8 @@ function bindCriteriaEvents(container) {
 
 function renderSettingsAndWebsites() {
   document.getElementById("set-offers-to-scrape").value = state.settings.offers_to_scrape;
+  document.getElementById("set-batch").value = state.settings.batch || 1;
+  showBatchRange();
   document.getElementById("set-offers-in-report").value = state.settings.offers_in_report;
   document.getElementById("set-offers-in-list").value = state.settings.offers_in_list ?? "";
   document.getElementById("set-min-offers").value = state.settings.min_offers_for_report;
@@ -804,8 +810,20 @@ function renderReports() {
   });
 }
 
+function batchRange() {
+  const n = state.settings.offers_to_scrape, b = state.settings.batch || 1;
+  return `offers ${(b - 1) * n + 1}-${b * n}`;
+}
+
+function showBatchRange() {
+  document.getElementById("batch-range").textContent = batchRange();
+}
+
 function syncSettingsFromInputs() {
   state.settings.offers_to_scrape = parseInt(document.getElementById("set-offers-to-scrape").value, 10);
+  const batch = parseInt(document.getElementById("set-batch").value, 10);
+  if (batch > 1) state.settings.batch = batch; else delete state.settings.batch;
+  showBatchRange();
   state.settings.offers_in_report = parseInt(document.getElementById("set-offers-in-report").value, 10);
   const listed = document.getElementById("set-offers-in-list").value.trim();
   if (listed) state.settings.offers_in_list = parseInt(listed, 10); else delete state.settings.offers_in_list;
@@ -955,7 +973,7 @@ document.querySelectorAll(".tab").forEach(tab => {
   });
 });
 
-["set-offers-to-scrape","set-offers-in-report","set-offers-in-list","set-min-offers","set-max-pages","set-preselection-model","set-analysis-model"].forEach(id => {
+["set-offers-to-scrape","set-batch","set-offers-in-report","set-offers-in-list","set-min-offers","set-max-pages","set-preselection-model","set-analysis-model"].forEach(id => {
   document.getElementById(id).addEventListener("input", () => { syncSettingsFromInputs(); setDirty(true); });
 });
 
@@ -1061,7 +1079,7 @@ const SEARCH_STATES = { idle: "Not started yet", running: "Running…", stopping
 function renderSearchInfo() {
   if (!state.settings) return;
   document.getElementById("search-what").textContent =
-    `Profile: ${profileLabel(state.profileName)} · up to ${state.settings.offers_to_scrape} offers from ${state.websites.join(", ")} · ` +
+    `Profile: ${profileLabel(state.profileName)} · ${batchRange()} from ${state.websites.join(", ")} · ` +
     `best ${state.settings.offers_in_report} described in the report` +
     (state.settings.offers_in_list > state.settings.offers_in_report ? `, ${state.settings.offers_in_report + 1}-${state.settings.offers_in_list} listed without summary` : "") +
     ` · AI models: ${state.settings.llm.preselection_model} (preselection), ${state.settings.llm.analysis_model} (report)`;
