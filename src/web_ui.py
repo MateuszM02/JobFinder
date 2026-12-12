@@ -314,6 +314,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
             <input type="number" id="set-offers-in-report" min="1" step="1">
           </div>
           <div>
+            <label for="set-offers-in-list">offers_in_list (best offers kept in all, max 100; past offers_in_report they go to a second file without summary; empty = same as offers_in_report)</label>
+            <input type="number" id="set-offers-in-list" min="1" max="100" step="1" placeholder="same as offers_in_report">
+          </div>
+          <div>
             <label for="set-min-offers">min_offers_for_report (minimum needed to write report)</label>
             <input type="number" id="set-min-offers" min="1" step="1">
           </div>
@@ -408,6 +412,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
         <span id="search-report-name" style="font-size:0.9rem;"></span>
         <button type="button" class="primary" id="btn-view-report">View Report</button>
         <button type="button" id="btn-download-report">Download Report</button>
+        <span id="search-list-name" style="font-size:0.9rem; margin-left:12px;"></span>
+        <button type="button" id="btn-view-list">View List</button>
+        <button type="button" id="btn-download-list">Download List</button>
       </div>
       <div class="search-log" id="search-log" aria-live="polite"></div>
       <pre class="report-pre" id="search-report" style="display:none; margin-top:12px;"></pre>
@@ -719,6 +726,7 @@ function bindCriteriaEvents(container) {
 function renderSettingsAndWebsites() {
   document.getElementById("set-offers-to-scrape").value = state.settings.offers_to_scrape;
   document.getElementById("set-offers-in-report").value = state.settings.offers_in_report;
+  document.getElementById("set-offers-in-list").value = state.settings.offers_in_list ?? "";
   document.getElementById("set-min-offers").value = state.settings.min_offers_for_report;
   document.getElementById("set-max-pages").value = state.settings.max_pages_per_board;
   document.getElementById("set-preselection-model").value = state.settings.llm.preselection_model;
@@ -788,6 +796,8 @@ function renderReports() {
 function syncSettingsFromInputs() {
   state.settings.offers_to_scrape = parseInt(document.getElementById("set-offers-to-scrape").value, 10);
   state.settings.offers_in_report = parseInt(document.getElementById("set-offers-in-report").value, 10);
+  const listed = document.getElementById("set-offers-in-list").value.trim();
+  if (listed) state.settings.offers_in_list = parseInt(listed, 10); else delete state.settings.offers_in_list;
   state.settings.min_offers_for_report = parseInt(document.getElementById("set-min-offers").value, 10);
   state.settings.max_pages_per_board = parseInt(document.getElementById("set-max-pages").value, 10);
   state.settings.llm.preselection_model = document.getElementById("set-preselection-model").value.trim();
@@ -934,7 +944,7 @@ document.querySelectorAll(".tab").forEach(tab => {
   });
 });
 
-["set-offers-to-scrape","set-offers-in-report","set-min-offers","set-max-pages","set-preselection-model","set-analysis-model"].forEach(id => {
+["set-offers-to-scrape","set-offers-in-report","set-offers-in-list","set-min-offers","set-max-pages","set-preselection-model","set-analysis-model"].forEach(id => {
   document.getElementById(id).addEventListener("input", () => { syncSettingsFromInputs(); setDirty(true); });
 });
 
@@ -1034,14 +1044,16 @@ document.getElementById("btn-delete-preset").addEventListener("click", async () 
   showBanner(`Deleted custom preset "${name}".`, "ok");
 });
 
-let searchNext = 0, searchTimer = null, searchReport = null;
+let searchNext = 0, searchTimer = null, searchReport = null, searchList = null;
 const SEARCH_STATES = { idle: "Not started yet", running: "Running…", stopping: "Stopping…", done: "Finished", failed: "Failed", stopped: "Stopped" };
 
 function renderSearchInfo() {
   if (!state.settings) return;
   document.getElementById("search-what").textContent =
     `Profile: ${profileLabel(state.profileName)} · up to ${state.settings.offers_to_scrape} offers from ${state.websites.join(", ")} · ` +
-    `AI models: ${state.settings.llm.preselection_model} (preselection), ${state.settings.llm.analysis_model} (report)`;
+    `best ${state.settings.offers_in_report} described in the report` +
+    (state.settings.offers_in_list > state.settings.offers_in_report ? `, ${state.settings.offers_in_report + 1}-${state.settings.offers_in_list} listed without summary` : "") +
+    ` · AI models: ${state.settings.llm.preselection_model} (preselection), ${state.settings.llm.analysis_model} (report)`;
 }
 
 function renderSearch(s, reset) {
@@ -1058,8 +1070,12 @@ function renderSearch(s, reset) {
   document.getElementById("search-state").textContent = SEARCH_STATES[s.state] +
     (s.started ? ` (started ${s.started}${s.profile ? ", profile " + s.profile : ", default profile"})` : "");
   searchReport = s.state === "done" ? s.report : null;
-  document.getElementById("search-result").style.display = searchReport ? "flex" : "none";
+  searchList = running ? null : s.list;   // saved before the summary step, so kept even if a later step failed
+  document.getElementById("search-result").style.display = searchReport || searchList ? "flex" : "none";
   document.getElementById("search-report-name").textContent = searchReport ? "Report: FoundJobs/" + searchReport : "";
+  ["btn-view-report", "btn-download-report"].forEach(id => document.getElementById(id).style.display = searchReport ? "" : "none");
+  document.getElementById("search-list-name").textContent = searchList ? "List without summary: FoundJobs/" + searchList : "";
+  ["btn-view-list", "btn-download-list"].forEach(id => document.getElementById(id).style.display = searchList ? "" : "none");
   return running;
 }
 
@@ -1099,19 +1115,23 @@ document.getElementById("btn-stop-search").addEventListener("click", async () =>
   await fetch("/api/search/stop", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   pollSearch(false);
 });
-document.getElementById("btn-view-report").addEventListener("click", async () => {
-  const res = await fetch("/api/reports/" + encodeURIComponent(searchReport));
+async function viewFile(name) {
+  const res = await fetch("/api/reports/" + encodeURIComponent(name));
   const pre = document.getElementById("search-report");
-  pre.textContent = res.ok ? await res.text() : "Failed to load report.";
+  pre.textContent = res.ok ? await res.text() : "Failed to load " + name + ".";
   pre.style.display = "";
   pre.scrollIntoView({ behavior: "smooth" });
-});
-document.getElementById("btn-download-report").addEventListener("click", () => {
+}
+function downloadFile(name) {
   const a = document.createElement("a");
-  a.href = "/api/reports/" + encodeURIComponent(searchReport);
-  a.download = searchReport;
+  a.href = "/api/reports/" + encodeURIComponent(name);
+  a.download = name;
   a.click();
-});
+}
+document.getElementById("btn-view-report").addEventListener("click", () => viewFile(searchReport));
+document.getElementById("btn-download-report").addEventListener("click", () => downloadFile(searchReport));
+document.getElementById("btn-view-list").addEventListener("click", () => viewFile(searchList));
+document.getElementById("btn-download-list").addEventListener("click", () => downloadFile(searchList));
 
 loadConfig().then(() => pollSearch(true));
 </script>

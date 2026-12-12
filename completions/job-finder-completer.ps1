@@ -3,12 +3,12 @@
 $script:JobFinderCommands = @('help', 'version', 'update', 'doctor', 'config', 'web')
 $script:JobFinderFlags = @(
     '-h', '--help', '--version', '--cli', '--web', '--host', '--port', '--no-browser',
-    '--profile', '--websites', '--offers-to-scrape', '--offers-in-report', '--min-offers-for-report',
+    '--profile', '--websites', '--offers-to-scrape', '--offers-in-report', '--offers-in-list', '--min-offers-for-report',
     '--max-pages-per-board', '--preselection-model', '--analysis-model'
 )
 $script:JobFinderConfigActions = @('list', 'get', 'set', 'reset')
 $script:JobFinderConfigKeys = @(
-    'offers_to_scrape', 'offers_in_report', 'min_offers_for_report', 'max_pages_per_board',
+    'offers_to_scrape', 'offers_in_report', 'offers_in_list', 'min_offers_for_report', 'max_pages_per_board',
     'llm.preselection_model', 'llm.analysis_model', 'websites',
     'search_filters.min_salary_pln', 'search_filters.seniority', 'search_filters.contract_types',
     'search_filters.required_keywords', 'search_filters.excluded_keywords', 'search_filters.excluded_companies',

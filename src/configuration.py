@@ -11,7 +11,7 @@ import re
 import tomllib
 from urllib.parse import urlsplit
 
-from settings_spec import SETTINGS_SPEC, problem_with
+from settings_spec import SETTINGS_SPEC, list_problems, problem_with
 
 # 0. ------------------- your data (YourData/) and results (FoundJobs/) --
 
@@ -55,7 +55,8 @@ def problems(settings):
     for setting in SETTINGS_SPEC:
         value = _get(settings, setting.keys)
         if value is None:
-            found.append(f"{setting.name} is missing (see {YOUR_DATA_EXAMPLE_DIR.name}/settings.toml)")
+            if not setting.optional:
+                found.append(f"{setting.name} is missing (see {YOUR_DATA_EXAMPLE_DIR.name}/settings.toml)")
         elif problem := problem_with(setting, value):
             found.append(problem)
     if not found:
@@ -64,6 +65,7 @@ def problems(settings):
             found.append(f"offers_in_report ({report}) can't be more than offers_to_scrape ({scrape})")
         if minimum > report:
             found.append(f"min_offers_for_report ({minimum}) can't be more than offers_in_report ({report}): no report would ever be written")
+        found += list_problems(settings)
     return found
 
 
@@ -146,7 +148,7 @@ def select_profile(name):
 
 
 def _set_constants():
-    global ANALYSIS_MODEL, ANALYSIS_THRESHOLD, PRESELECTION_MODEL, OFFERS_MAX_COUNT, SUMMARIZE_MAX_COUNT, SCRAPER_MAX_PAGES
+    global ANALYSIS_MODEL, ANALYSIS_THRESHOLD, PRESELECTION_MODEL, OFFERS_MAX_COUNT, SUMMARIZE_MAX_COUNT, LIST_MAX_COUNT, SCRAPER_MAX_PAGES
 
     # 1. analyzer.py
     ANALYSIS_MODEL = SETTINGS["llm"]["analysis_model"] # "fast", "strong" or a model name of the AI you chose
@@ -158,6 +160,7 @@ def _set_constants():
     # 4. web_scrapper.py
     OFFERS_MAX_COUNT = SETTINGS["offers_to_scrape"] # offers scraped from all websites together
     SUMMARIZE_MAX_COUNT = SETTINGS["offers_in_report"]
+    LIST_MAX_COUNT = SETTINGS.get("offers_in_list") or SUMMARIZE_MAX_COUNT # preselection keeps these; past the report: a list
     SCRAPER_MAX_PAGES = SETTINGS["max_pages_per_board"] # page limit of one listing address (--max-pages), ~50 offers per page
 
 
@@ -182,7 +185,7 @@ LINKS_TIMEOUT = 2 * 60 # seconds for reading one page's links
 
 # 2. ------------------- preselection.py ---------------------------------
 
-PRESELECTION_BATCH = 200 # offers per AI call; each batch gives its best SUMMARIZE_MAX_COUNT
+PRESELECTION_BATCH = 200 # offers per AI call; each batch gives its best LIST_MAX_COUNT
 PRESELECTION_WORKERS = 4 # batches sent at the same time
 
 # Every LLM call goes through `intelligent-web-scraper ask`, to the AI chosen when installing (Claude, ChatGPT or Gemini)

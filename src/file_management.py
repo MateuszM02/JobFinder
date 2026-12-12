@@ -49,11 +49,37 @@ def load_user_profile():
     return data
 
 
-def generate_report_filename():
+def generate_report_filename(suffix="", stamp=None):
+    """FoundJobs/best_offers_..._<stamp>[_profile][suffix].txt; one stamp per run pairs its report and list."""
     OFFERS_DIR.mkdir(parents=True, exist_ok=True)
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    timestamp = stamp or datetime.now().strftime("%Y%m%d_%H%M%S")
     profile = f"_{PROFILE_NAME}" if PROFILE_NAME else ""   # job-finder --profile: one report per profile
-    return OFFERS_DIR / f"best_offers_{OFFERS_MAX_COUNT}_{SUMMARIZE_MAX_COUNT}_{OFFSET}_{timestamp}{profile}.txt"
+    return OFFERS_DIR / f"best_offers_{OFFERS_MAX_COUNT}_{SUMMARIZE_MAX_COUNT}_{OFFSET}_{timestamp}{profile}{suffix}.txt"
+
+
+def list_to_text(offers, first_rank):
+    """The offers past the report (offers_in_list): their listing data, in the preselection's order, no summary."""
+    last = first_rank + len(offers) - 1
+    lines = [f"Oferty {first_rank}-{last}: dane z ogłoszeń, bez streszczenia (kolejność z preselekcji AI).", ""]
+    for rank, offer in enumerate(offers, first_rank):
+        lines += [f"[{rank}]",
+                  f"- Firma: {offer.get('firma') or ''}",
+                  f"- Stanowisko: {offer.get('stanowisko') or ''}",
+                  f"- Wynagrodzenie: {offer.get('wynagrodzenie') or ''}",
+                  f"- Technologie: {', '.join(_as_str_list(offer.get('technologie')))}",
+                  f"- Lokalizacja: {offer.get('lokalizacja') or ''}",
+                  f"- Tryb pracy: {offer.get('tryb_pracy') or ''}",
+                  f"- Link: {offer.get('link') or ''}",
+                  ""]
+    return "\n".join(lines)
+
+
+def save_list(offers, first_rank, stamp=None):
+    last = first_rank + len(offers) - 1
+    path = generate_report_filename(f"_ranks{first_rank}-{last}", stamp)
+    path.write_text(list_to_text(offers, first_rank), encoding="utf-8")
+    print(f"[INFO] Saved offers {first_rank}-{last} (no summary) to {path}")
+    return path
 
 
 def _as_str_list(value):
@@ -132,8 +158,8 @@ def json_to_human_report(data):
     return "\n".join(lines)
 
 
-def save_output(text: str):
-    dynamic_path = generate_report_filename()
+def save_output(text: str, stamp=None):
+    dynamic_path = generate_report_filename(stamp=stamp)
 
     try:
         data = json.loads(text)

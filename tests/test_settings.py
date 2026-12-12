@@ -29,6 +29,11 @@ def test_the_example_settings_are_valid():
     (lambda s: s["llm"].update(analysis_model=3), 'llm.analysis_model must be a name in quotes'),
     (lambda s: s.update(offers_in_report=11, offers_to_scrape=10), "offers_in_report (11) can't be more than offers_to_scrape (10)"),
     (lambda s: s.update(min_offers_for_report=11), "min_offers_for_report (11) can't be more than offers_in_report (10)"),
+    (lambda s: s.update(offers_in_list=9), "offers_in_list (9) can't be less than offers_in_report (10)"),
+    (lambda s: s.update(offers_in_list=101), "offers_in_list (101) can be at most 100"),
+    (lambda s: s.update(offers_in_report=150, min_offers_for_report=5), "offers_in_report (150) can be at most 100"),  # else preselection never ends
+    (lambda s: s.update(offers_in_list=30, offers_to_scrape=20), "offers_in_list (30) can't be more than offers_to_scrape (20)"),
+    (lambda s: s.update(offers_in_list=0), "offers_in_list must be a whole number, 1 or more (it is 0)"),
 ])
 def test_a_wrong_setting_is_named_with_what_it_should_be(change, message):
     settings = example_settings()

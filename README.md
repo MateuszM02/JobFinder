@@ -156,6 +156,7 @@ has a `job-finder` option that overrides it for one run, without changing the fi
 |---|---|---|---|
 | `offers_to_scrape` | `--offers-to-scrape N` | `1000` | Offers scraped from all job boards together (shared evenly) |
 | `offers_in_report` | `--offers-in-report N` | `10` | Offers the AI keeps and describes in the report |
+| `offers_in_list` | `--offers-in-list N` | `offers_in_report` | Best offers kept in all (at most 100). Those past `offers_in_report` are saved, ranked, in a second file `..._ranksA-B.txt` with their listing data (title, company, salary, technologies, location, work mode, link) and no summary. Optional |
 | `min_offers_for_report` | `--min-offers-for-report N` | `5` | Fewer kept offers than this: no report |
 | `max_pages_per_board` | `--max-pages-per-board N` | `20` | Pages per listing address (about 50 offers each) |
 | `llm.preselection_model` | `--preselection-model M` | `"fast"` | Model that reads every offer and learns new websites' columns |

@@ -17,6 +17,7 @@ if "--profile" in sys.argv:
     print("profile=" + sys.argv[sys.argv.index("--profile") + 1])
 if "slow" in sys.argv:
     time.sleep(30)
+print("[INFO] Saved offers 11-30 (no summary) to C:/x/FoundJobs/best_offers_1_2_0_20261212_120000_cpp_ranks11-30.txt")
 print("[INFO] Saved results to C:/x/FoundJobs/best_offers_1_2_0_20261212_120000_cpp.txt")
 '''
 
@@ -58,6 +59,7 @@ def test_a_search_runs_with_the_profile_and_finds_its_report(fake_cli):
     end = _wait_until_over()
     assert end["state"] == "done" and end["exit_code"] == 0 and end["profile"] == "cpp"
     assert end["report"] == "best_offers_1_2_0_20261212_120000_cpp.txt"
+    assert end["list"] == "best_offers_1_2_0_20261212_120000_cpp_ranks11-30.txt"
     levels = [(line["level"], line["text"]) for line in end["lines"]]
     assert ("WARNING", "pracuj.pl: could not be scraped") in levels and ("INFO", "profile=cpp") in levels
     assert all(len(line["time"]) == 8 for line in end["lines"])           # HH:MM:SS

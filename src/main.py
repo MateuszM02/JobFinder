@@ -3,6 +3,8 @@ options to the settings first; the steps import their modules only when they run
 
 What goes wrong is printed as it happens: [WARNING] when the run can go on without it (one website,
 one batch, one offer page), an error that stops the run when the report could not be right without it."""
+from datetime import datetime
+
 import configuration as config
 from timing import Stopwatch
 
@@ -19,7 +21,7 @@ def step(number, text):
 def full_pipeline():
     from analyzer import analyze_offers  # noqa: PLC0415
     from llm import ai_problem, describe_totals, reset_totals  # noqa: PLC0415
-    from file_management import load_user_profile, save_output  # noqa: PLC0415
+    from file_management import load_user_profile, save_list, save_output  # noqa: PLC0415
     from preselection import preselect_offers  # noqa: PLC0415
     from report_checks import check_report  # noqa: PLC0415
     from WebScrappers.web_scrapper import add_descriptions, fetch_jobs  # noqa: PLC0415
@@ -27,13 +29,15 @@ def full_pipeline():
     global _RUN
     _RUN = Stopwatch()
     reset_totals()
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")   # names both files of this run
 
     # 1. Profil i ustawienia (najpierw, żeby błąd w nich nie czekał na pobranie ofert)
     step(1, f"Reading your profile ({config.USER_PROFILE.parent.name}/{config.USER_PROFILE.name}), settings and websites")
     user_profile = load_user_profile()
     print(f"[INFO] Looking for: {user_profile['stanowisko']} ({user_profile['lokalizacja']}, {user_profile['tryb_pracy']})")
     print(f"[INFO] Websites: {', '.join(config.WEBSITES)}")
-    print(f"[INFO] Settings: {config.OFFERS_MAX_COUNT} offers to scrape, {config.SUMMARIZE_MAX_COUNT} kept for the report, "
+    listed = f", {config.LIST_MAX_COUNT} kept in all" if config.LIST_MAX_COUNT > config.SUMMARIZE_MAX_COUNT else ""
+    print(f"[INFO] Settings: {config.OFFERS_MAX_COUNT} offers to scrape, {config.SUMMARIZE_MAX_COUNT} kept for the report{listed}, "
           f"models: {config.PRESELECTION_MODEL} (preselection), {config.ANALYSIS_MODEL} (report)")
     if problem := ai_problem():   # before minutes of scraping, not after them
         raise RuntimeError(f"the AI is not ready, so nothing was searched: {problem}")
@@ -51,6 +55,10 @@ def full_pipeline():
     if len(filtered_offers) < config.ANALYSIS_THRESHOLD:
         raise RuntimeError(f"preselection kept {len(filtered_offers)} offers, fewer than min_offers_for_report "
                            f"({config.ANALYSIS_THRESHOLD}): no report. Scrape more offers or lower that setting.")
+    listed_only = filtered_offers[config.SUMMARIZE_MAX_COUNT:]   # offers_in_list: past the report, no summary
+    filtered_offers = filtered_offers[:config.SUMMARIZE_MAX_COUNT]
+    if listed_only:   # saved now, so a failure in a later step does not lose them
+        save_list(listed_only, config.SUMMARIZE_MAX_COUNT + 1, stamp)
 
     # 4. Pełne opisy ofert
     step(4, "Reading the kept offers' full descriptions")
@@ -70,7 +78,7 @@ def full_pipeline():
 
     # 6. Zapisz
     step(6, "Saving the report")
-    save_output(result)
+    save_output(result, stamp)
 
     print(f"\n[INFO] AI usage: {describe_totals()}")
     print(f"[INFO] Done in {_RUN}")
