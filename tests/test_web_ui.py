@@ -179,3 +179,24 @@ def test_verifier_edge_cases_null_byte_report_and_quadruple_quotes_in_preference
     assert put_st == 200, put_body
     _, _, reloaded = _call("GET", "/api/config")
     assert json.loads(reloaded)["profile"]["preferencje"] == tricky
+
+
+def test_profiles_can_be_created_opened_shown_and_saved_separately(isolated_data_root):
+    status, _, body = _call("POST", "/api/profiles", {"name": "cpp", "copy_from": ""})
+    assert status == 200 and json.loads(body)["profiles"] == ["", "cpp"]
+    assert _call("POST", "/api/profiles", {"name": "cpp"})[0] == 400                 # already there
+    assert _call("POST", "/api/profiles", {"name": "../evil"})[0] == 400             # not a file name
+    assert _call("GET", "/api/config?profile=missing")[0] == 404
+
+    bundle = json.loads(_call("GET", "/api/config?profile=cpp")[2])
+    assert bundle["profile_name"] == "cpp" and bundle["profile_file"] == "user_profile_cpp.toml"
+    assert 'stanowisko = "Junior Python Developer"' in bundle["profile_toml"]       # the file as on disk
+
+    bundle["profile"]["stanowisko"] = "C++ Developer"
+    payload = {k: bundle[k] for k in ("settings", "websites", "profile", "profile_name")}
+    status, _, body = _call("PUT", "/api/config", payload)
+    assert status == 200 and 'stanowisko = "C++ Developer"' in json.loads(body)["config"]["profile_toml"]
+    yd = isolated_data_root / "YourData"
+    assert tomllib.loads((yd / "user_profile_cpp.toml").read_text(encoding="utf-8"))["stanowisko"] == "C++ Developer"
+    assert tomllib.loads((yd / "user_profile.toml").read_text(encoding="utf-8"))["stanowisko"] == "Junior Python Developer"
+    assert _call("PUT", "/api/config", dict(payload, profile_name="missing"))[0] == 400

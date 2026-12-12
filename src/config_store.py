@@ -7,6 +7,7 @@ import copy
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import tempfile
 import tomllib
@@ -83,6 +84,38 @@ def ensure_your_data() -> Path:
             if src.is_file() and not dst.exists():
                 shutil.copy2(src, dst)
     return target
+
+
+PROFILE_NAME_RE = re.compile(r"[A-Za-z0-9_-]{1,40}")
+
+
+def profile_path(name: str = "") -> Path | None:
+    """YourData/user_profile.toml for "", YourData/user_profile_NAME.toml for a name (as job-finder --profile
+    NAME reads it), or None for a name that is not 1-40 letters, digits, - or _."""
+    name = (name or "").strip()
+    if not name:
+        return your_data_dir() / "user_profile.toml"
+    return your_data_dir() / f"user_profile_{name}.toml" if PROFILE_NAME_RE.fullmatch(name) else None
+
+
+def list_profiles() -> list[str]:
+    """"" (user_profile.toml) first, then the names of YourData/user_profile_NAME.toml."""
+    names = (p.stem.removeprefix("user_profile_") for p in your_data_dir().glob("user_profile_*.toml"))
+    return [""] + sorted(n for n in names if PROFILE_NAME_RE.fullmatch(n))
+
+
+def create_profile(name: str, copy_from: str = "") -> list[str]:
+    """New YourData/user_profile_NAME.toml, a copy of profile copy_from (or of the example profile)."""
+    target = profile_path(name) if (name or "").strip() else None
+    if target is None:
+        return ["profile name must be 1-40 letters, digits, - or _ (e.g. cpp)"]
+    if target.exists():
+        return [f"{target.name} already exists"]
+    source = profile_path(copy_from)
+    if source is None or not source.is_file():
+        source = project_dir() / "YourData.example" / "user_profile.toml"
+    _atomic_write(target, source.read_text(encoding="utf-8"))
+    return []
 
 
 def _atomic_write(path: Path, content: str) -> None:
@@ -266,9 +299,13 @@ def serialize_profile_toml(profile: dict) -> str:
 # ------------------------------------------------------------------ Load / Save Bundle
 
 
-def load_all_config() -> dict:
-    """Load settings, websites, profile (with normalized criteria), presets, and report list."""
+def load_all_config(profile_name: str = "") -> dict:
+    """Load settings, websites, a profile (with normalized criteria; "" is user_profile.toml), presets, and
+    report list. Raises FileNotFoundError for a profile that does not exist."""
     yd = ensure_your_data()
+    path = profile_path(profile_name)
+    if path is None or not path.is_file():
+        raise FileNotFoundError(f"no profile called {profile_name!r} in {yd.name}/")
     with open(yd / "settings.toml", "rb") as f:
         settings = tomllib.load(f)
     if "llm" not in settings and "claude" in settings:
@@ -278,8 +315,8 @@ def load_all_config() -> dict:
         websites_data = tomllib.load(f)
     websites, _ = validate_websites(websites_data.get("websites", []))
 
-    with open(yd / "user_profile.toml", "rb") as f:
-        profile = tomllib.load(f)
+    profile_toml = path.read_text(encoding="utf-8")
+    profile = tomllib.loads(profile_toml)
     for k in ("stanowisko", "wynagrodzenie", "lokalizacja", "tryb_pracy", "preferencje"):
         if isinstance(profile.get(k), str):
             profile[k] = profile[k].strip()
@@ -302,6 +339,10 @@ def load_all_config() -> dict:
         "settings": settings,
         "websites": websites,
         "profile": profile,
+        "profile_name": (profile_name or "").strip(),
+        "profile_file": path.name,
+        "profile_toml": profile_toml,   # the file as it is on disk, shown in the web UI
+        "profiles": list_profiles(),
         "presets": load_presets(),
         "reports": list_reports(),
     }
@@ -319,6 +360,9 @@ def save_all_config(payload: dict) -> list[str]:
     profile = payload.get("profile")
 
     errors = []
+    target = profile_path(payload.get("profile_name") or "")
+    if target is None or (payload.get("profile_name") and not target.is_file()):
+        errors.append(f"profile: no profile called {payload.get('profile_name')!r} (create it first)")
     errors += [f"settings: {e}" for e in validate_settings(settings)]
     websites, site_errors = validate_websites(websites_raw)
     errors += [f"websites: {e}" for e in site_errors]
@@ -337,7 +381,7 @@ def save_all_config(payload: dict) -> list[str]:
     yd = ensure_your_data()
     _atomic_write(yd / "settings.toml", settings_toml)
     _atomic_write(yd / "websites.toml", websites_toml)
-    _atomic_write(yd / "user_profile.toml", profile_toml)
+    _atomic_write(target, profile_toml)
     return []
 
 

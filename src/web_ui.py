@@ -10,7 +10,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 import webbrowser
 
 import config_store
@@ -243,6 +243,14 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <div class="banner" id="banner"></div>
 
   <div class="preset-bar">
+    <strong style="font-size:0.88rem;">Profile:</strong>
+    <select id="profile-select" aria-label="Profile"></select>
+    <code id="profile-run-hint" style="font-size:0.8rem;"></code>
+    <input type="text" id="new-profile-name" placeholder="New profile name, e.g. cpp" style="width:200px;">
+    <button type="button" class="sm" id="btn-new-profile" title="Creates YourData/user_profile_NAME.toml as a copy of the selected profile">New Profile</button>
+  </div>
+
+  <div class="preset-bar">
     <strong style="font-size:0.88rem;">Search Preset:</strong>
     <select id="preset-select" aria-label="Search preset"></select>
     <button type="button" class="sm" id="btn-apply-preset">Apply Preset</button>
@@ -262,6 +270,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <!-- TAB 1: Profile & 2-Mode Criteria -->
   <section class="panel active" id="tab-criteria">
     <div class="grid-2" id="core-criteria-grid"></div>
+    <details class="card" style="margin-top:16px;">
+      <summary class="card-title">File contents: <span id="profile-file-name"></span> (as saved on disk)</summary>
+      <pre class="report-pre" id="profile-file-text" style="margin-top:12px;"></pre>
+    </details>
   </section>
 
   <!-- TAB 2: Advanced Search Filters -->
@@ -379,6 +391,8 @@ const state = {
   settings: null,
   websites: [],
   profile: null,
+  profileName: "",   // "" = user_profile.toml, "cpp" = user_profile_cpp.toml
+  profiles: [""],
   presets: {},
   reports: [],
   dirty: false,
@@ -738,9 +752,28 @@ function syncSettingsFromInputs() {
   state.settings.llm.analysis_model = document.getElementById("set-analysis-model").value.trim();
 }
 
+function profileLabel(name) {
+  return name ? `${name} (user_profile_${name}.toml)` : "default (user_profile.toml)";
+}
+
+function renderProfile(data) {
+  state.profiles = data.profiles || [""];
+  const sel = document.getElementById("profile-select");
+  sel.innerHTML = state.profiles.map(n => `<option value="${escapeHtml(n)}">${escapeHtml(profileLabel(n))}</option>`).join("");
+  sel.value = state.profileName;
+  document.getElementById("profile-run-hint").textContent = "job-finder --cli" + (state.profileName ? " --profile " + state.profileName : "");
+  document.getElementById("profile-file-name").textContent = data.profile_file;
+  document.getElementById("profile-file-text").textContent = data.profile_toml;
+}
+
 async function loadConfig() {
   clearBanner();
-  const res = await fetch("/api/config");
+  let res = await fetch("/api/config?profile=" + encodeURIComponent(state.profileName));
+  if (res.status === 404 && state.profileName) {   // e.g. its file was deleted: back to user_profile.toml
+    showBanner(`Profile "${state.profileName}" not found, showing the default one.`, "err");
+    state.profileName = "";
+    res = await fetch("/api/config");
+  }
   const data = await res.json();
   state.settings = data.settings;
   state.websites = data.websites;
@@ -749,6 +782,7 @@ async function loadConfig() {
   state.reports = data.reports || [];
   document.getElementById("data-dir-pill").textContent = data.data_dir;
   setDirty(false);
+  renderProfile(data);
   renderCoreCriteria();
   renderAdvancedFilters();
   renderSettingsAndWebsites();
@@ -767,6 +801,7 @@ async function saveConfig() {
       settings: state.settings,
       websites: state.websites,
       profile: state.profile,
+      profile_name: state.profileName,
     }),
   });
   const data = await res.json();
@@ -775,7 +810,8 @@ async function saveConfig() {
     return false;
   }
   setDirty(false);
-  showBanner("Saved cleanly to YourData/settings.toml, websites.toml, and user_profile.toml!", "ok");
+  renderProfile(data.config);
+  showBanner(`Saved cleanly to YourData/settings.toml, websites.toml, and ${data.config.profile_file}!`, "ok");
   await runSimulation();
   return true;
 }
@@ -870,6 +906,32 @@ document.getElementById("btn-add-website").addEventListener("click", () => {
   inp.value = "";
 });
 
+document.getElementById("profile-select").addEventListener("change", e => {
+  if (state.dirty && !confirm("Discard your unsaved changes and open another profile?")) {
+    e.target.value = state.profileName;
+    return;
+  }
+  state.profileName = e.target.value;
+  loadConfig();
+});
+
+document.getElementById("btn-new-profile").addEventListener("click", async () => {
+  const name = document.getElementById("new-profile-name").value.trim();
+  if (!name) { showBanner("Enter a profile name first, e.g. cpp.", "err"); return; }
+  if (state.dirty && !confirm("The new profile copies this one as saved on disk. Discard your unsaved changes?")) return;
+  const res = await fetch("/api/profiles", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name, copy_from: state.profileName }),
+  });
+  const data = await res.json();
+  if (!res.ok) { showBanner((data.errors || [data.error]).join(" | "), "err"); return; }
+  document.getElementById("new-profile-name").value = "";
+  state.profileName = name;
+  await loadConfig();
+  showBanner(`Created YourData/user_profile_${name}.toml as a copy. Edit it and click Save Config.`, "ok");
+});
+
 document.getElementById("btn-save").addEventListener("click", saveConfig);
 document.getElementById("btn-reload").addEventListener("click", loadConfig);
 document.getElementById("btn-simulate").addEventListener("click", () => { activateTab("simulator"); runSimulation(); });
@@ -962,8 +1024,11 @@ def dispatch_request(method: str, raw_path: str, body: bytes = b"") -> tuple[int
         if path == "/api/health":
             return _json_response(HTTPStatus.OK, {"ok": True})
         if path == "/api/config":
+            profile_name = (parse_qs(urlsplit(raw_path).query).get("profile") or [""])[0]
             try:
-                return _json_response(HTTPStatus.OK, config_store.load_all_config())
+                return _json_response(HTTPStatus.OK, config_store.load_all_config(profile_name))
+            except FileNotFoundError as e:
+                return _json_response(HTTPStatus.NOT_FOUND, {"error": str(e)})
             except Exception as e:
                 return _json_response(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(e)})
         if path.startswith("/api/reports/"):
@@ -983,7 +1048,8 @@ def dispatch_request(method: str, raw_path: str, body: bytes = b"") -> tuple[int
             if errors:
                 return _json_response(HTTPStatus.BAD_REQUEST, {"errors": errors})
             _reload_configuration_module()
-            return _json_response(HTTPStatus.OK, {"ok": True, "config": config_store.load_all_config()})
+            config = config_store.load_all_config(payload.get("profile_name") or "")
+            return _json_response(HTTPStatus.OK, {"ok": True, "config": config})
         return _json_response(HTTPStatus.NOT_FOUND, {"error": "not found"})
 
     if method == "POST":
@@ -1012,6 +1078,14 @@ def dispatch_request(method: str, raw_path: str, body: bytes = b"") -> tuple[int
                 for ev in report.evaluations
             ]
             return _json_response(HTTPStatus.OK, {"savings": savings, "items": items})
+        if path == "/api/profiles":
+            payload, err = _parse_json_body(body)
+            if err or not isinstance(payload, dict):
+                return _json_response(HTTPStatus.BAD_REQUEST, {"errors": [err or "invalid payload"]})
+            errors = config_store.create_profile(str(payload.get("name") or ""), str(payload.get("copy_from") or ""))
+            if errors:
+                return _json_response(HTTPStatus.BAD_REQUEST, {"errors": errors})
+            return _json_response(HTTPStatus.OK, {"ok": True, "profiles": config_store.list_profiles()})
         if path == "/api/presets":
             payload, err = _parse_json_body(body)
             if err or not isinstance(payload, dict):

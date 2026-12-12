@@ -61,8 +61,8 @@ sh JobFinder/install.sh
 
 **Update:** `job-finder update` (or `job-finder update --dry-run` to preview incoming commits without changing files). It updates both JobFinder and `dependencies/IntelligentWebScrapper`, and refreshes the installer cleanly (`--force` resets local git changes if needed).
 
-Keep the folder where it is: the `job-finder` command runs from it. If you move it, run the installer
-again from the new place.
+Keep the folder where it is: the `job-finder` command runs from it. If you move it, the command stops with
+`ModuleNotFoundError: No module named 'cli'`: run the installer again from the new place.
 
 ## Use
 
@@ -173,7 +173,9 @@ job-finder --help                                    # every option
 To search for several kinds of job, keep one profile per kind next to `user_profile.toml`, e.g.
 `YourData/user_profile_ai.toml` and `YourData/user_profile_cpp.toml`, and pick one with `--profile NAME`
 (or `--profile path/to/file.toml`). The report's name then ends in `_NAME`, so reports for different
-profiles are easy to tell apart. The web UI and `job-finder config` still edit `user_profile.toml`.
+profiles are easy to tell apart. In the web UI, the **Profile** menu opens any of them, **New Profile**
+creates `user_profile_NAME.toml` as a copy of the open one, and **File contents** under the profile shows
+the file as saved. `job-finder config` still edits `user_profile.toml`.
 
 A mistake is explained instead of starting the run, e.g.:
 
