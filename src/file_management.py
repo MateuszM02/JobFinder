@@ -3,7 +3,7 @@ import json
 import tomllib
 
 from configuration import OFFERS_DIR, USER_PROFILE, PROFILE_NAME, OFFERS_MAX_COUNT, SUMMARIZE_MAX_COUNT, OFFSET
-from criteria_engine import validate_criteria_config
+from criteria_engine import profile_work_modes, validate_criteria_config, work_mode_problem
 
 
 def load_from_file(filename) -> str:
@@ -19,7 +19,7 @@ def load_from_file(filename) -> str:
     return key
 
 
-PROFILE_TEXT_FIELDS = ["stanowisko", "wynagrodzenie", "lokalizacja", "tryb_pracy", "preferencje"]
+PROFILE_TEXT_FIELDS = ["stanowisko", "wynagrodzenie", "lokalizacja", "preferencje"]
 
 
 def load_user_profile():
@@ -33,9 +33,13 @@ def load_user_profile():
         raise SystemExit(f"{USER_PROFILE} has an error: {e}")
     data = {key: value.strip() if isinstance(value, str) else value for key, value in data.items()}
 
-    found = [f"{field} is missing" for field in PROFILE_TEXT_FIELDS + ["technologie"] if field not in data]
+    found = [f"{field} is missing" for field in PROFILE_TEXT_FIELDS + ["technologie", "tryb_pracy"] if field not in data]
     found += [f'{field} must be text in quotes, e.g. {field} = "..." (it is {data[field]!r})'
               for field in PROFILE_TEXT_FIELDS if field in data and not isinstance(data[field], str)]
+    if "tryb_pracy" in data:
+        if problem := work_mode_problem(data["tryb_pracy"]):
+            found.append(problem)
+        data["tryb_pracy"] = profile_work_modes(data["tryb_pracy"])   # a text from older profiles too
     technologies = data.get("technologie", [])
     if not isinstance(technologies, list) or not all(isinstance(t, str) for t in technologies):
         found.append(f'technologie must be a list, e.g. technologie = ["Python", "SQL"] (it is {technologies!r})')

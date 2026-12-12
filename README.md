@@ -76,7 +76,7 @@ it), so `git pull` never changes it.
    technologie = ["Python", "PyTorch", "Pandas"]      # technologies you know or want
    wynagrodzenie = "10k PLN b2b/Permanent"            # expected salary
    lokalizacja = "Wrocław"                            # where you can work
-   tryb_pracy = "Zdalnie lub Wrocław"                 # remote / hybrid / office
+   tryb_pracy = ["remote", "hybrid"]                  # any of "remote", "hybrid", "office"
    preferencje = """
    Anything else that matters, on as many lines as you like.
    """

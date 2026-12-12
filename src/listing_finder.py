@@ -18,6 +18,7 @@ import subprocess
 import tempfile
 
 from llm import describe_usage, extract_json, run_llm
+from criteria_engine import profile_work_modes
 from configuration import (
     LINK_PAGES_PER_ROUND, LINK_ROUNDS, LINKS_TIMEOUT, LISTINGS_PER_WEBSITE, PRESELECTION_MODEL, SCHEMA_CACHE_FILE,
     SCRAPER_COMMAND, host,
@@ -60,8 +61,11 @@ class ListingError(RuntimeError):
 
 
 def search_of(profile):
-    """The profile values the listing pages are chosen by."""
-    return {field: profile.get(field) for field in SEARCH_FIELDS}
+    """The profile values the listing pages are chosen by (work modes as a list, also for a search kept
+    when tryb_pracy was text, so the change finds no new listing pages)."""
+    search = {field: profile.get(field) for field in SEARCH_FIELDS}
+    search["tryb_pracy"] = profile_work_modes(search["tryb_pracy"])
+    return search
 
 
 def read_links(url):
@@ -100,7 +104,7 @@ def ask_ai(site, profile, candidates):
             f"- role: {search['stanowisko']}",
             f"- technologies: {', '.join(technologies) if isinstance(technologies, list) else technologies}",
             f"- location: {search['lokalizacja']}",
-            f"- work mode: {search['tryb_pracy']}",
+            f"- work mode: {', '.join(search['tryb_pracy'])}",
         ]),
         links="\n".join(f"{n}. {url} | {text or '(no text)'}{' | already read' if read else ' | not read'}"
                         for n, (url, text, read) in enumerate(candidates, 1)),
@@ -163,7 +167,7 @@ def find_listings(site, profile, read=read_links, ask=ask_ai, avoid=()):
 def known_listings(site, profile):
     """The listing pages kept for this website and profile, or None."""
     entry = load_cache().get(site, {}).get("listings")
-    if entry and entry.get("for") == search_of(profile) and entry.get("urls"):
+    if entry and isinstance(entry.get("for"), dict) and search_of(entry["for"]) == search_of(profile) and entry.get("urls"):
         return entry["urls"]
     return None
 
