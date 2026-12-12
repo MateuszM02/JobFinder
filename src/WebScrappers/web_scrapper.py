@@ -73,6 +73,18 @@ def scrape(url, max_records, max_pages=None, timeout=SCRAPER_TIMEOUT, check_upda
     return records
 
 
+def salary_text(values):
+    """The salary columns as one text: ["30000.0", "45000.0", "PLN"] -> "30000 - 45000 PLN" (a range stays
+    readable: "130 160" would read as one amount)."""
+    text, previous_number = "", False
+    for value in values:
+        number = re.fullmatch(r"\d+(?:\.0+)?", value)
+        value = value.split(".")[0] if number else value
+        text += ("" if not text else " - " if number and previous_number else " ") + value
+        previous_number = bool(number)
+    return text
+
+
 def to_offer(record, fields):
     """One IntelligentWebScraper record as JobFinder's offer, using the website's columns (fields:
     {field: [columns]}); None when it is not an offer (no link or no title).
@@ -91,7 +103,7 @@ def to_offer(record, fields):
         "firma": ", ".join(first_values(record, fields.get("firma", []))),
         "stanowisko": stanowisko,
         "technologie": list(dict.fromkeys(t.strip() for value in technologies for t in re.split(r"[|,]", value) if t.strip())),
-        "wynagrodzenie": " ".join(all_values(record, fields.get("wynagrodzenie", []))),
+        "wynagrodzenie": salary_text(all_values(record, fields.get("wynagrodzenie", []))),
         "lokalizacja": ", ".join(first_values(record, fields.get("lokalizacja", []))),
         "tryb_pracy": ", ".join(first_values(record, fields.get("tryb_pracy", []))),
         "poziom": ", ".join(first_values(record, fields.get("poziom", []))),
