@@ -17,7 +17,7 @@ location / work mode, preferences), best first. Pick fewer if fewer match reason
 Reply with ONE JSON array of the picked offers' numbers and nothing else, e.g. [12, 3, 40].
 """
 
-OFFER_FIELDS = ("stanowisko", "firma", "technologie", "wynagrodzenie", "lokalizacja", "tryb_pracy")
+OFFER_FIELDS = ("stanowisko", "poziom", "firma", "technologie", "wynagrodzenie", "lokalizacja", "tryb_pracy")
 
 
 def pick(offers, profile, label):

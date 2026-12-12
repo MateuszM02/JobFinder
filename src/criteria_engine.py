@@ -644,7 +644,7 @@ def _eval_seniority(offer: dict, profile: dict, cfg: dict) -> CriterionDecision:
     if not wanted:
         return CriterionDecision("seniority", cfg["mode"], "skipped", None, cfg["weight"], "no seniority filter configured")
 
-    text = f"{offer.get('stanowisko') or ''} {offer.get('opis') or ''}"
+    text = f"{offer.get('stanowisko') or ''} {offer.get('poziom') or ''} {offer.get('opis') or ''}"
     offer_levels = extract_seniority(text)
     if not offer_levels:
         if cfg["mode"] == "mandatory":

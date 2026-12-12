@@ -3,6 +3,8 @@ The scraper is replaced: nothing is fetched."""
 import pytest
 
 import configuration
+from cost_optimizer import compact_offer_for_preselection, prepare_offers_for_analysis
+from criteria_engine import _eval_seniority
 from WebScrappers import web_scrapper
 from WebScrappers.web_scrapper import description, fetch_jobs, fetch_website, to_offer, to_offers, web_address
 
@@ -17,8 +19,28 @@ def test_a_record_becomes_an_offer():
     assert to_offer(record, FIELDS) == {
         "id": "https://justjoin.it/o/1", "firma": "ACME", "stanowisko": "Python Dev", "technologie": ["Python", "SQL", "Docker"],
         "wynagrodzenie": "10 000 - 15 000 PLN/month", "lokalizacja": "Wrocław, Kraków", "tryb_pracy": "Hybrid",
-        "link": "https://justjoin.it/o/1",
+        "poziom": "", "link": "https://justjoin.it/o/1",
     }
+
+
+def test_a_level_only_in_the_boards_data_reaches_the_seniority_check_and_the_ai(monkeypatch):
+    """nofluffjobs.com: "AI Engineer" says no level; its listing's "seniority" and its page's JSON-LD say Senior."""
+    profile = {"search_filters": {"seniority": ["junior", "mid"]}}
+    cfg = {"mode": "preference", "weight": 30}
+    offer = to_offer({"url": "https://nofluffjobs.com/pl/job/ai-engineer-scalo", "title": "AI Engineer", "seniority": "Senior"},
+                     dict(FIELDS, poziom=["seniority"]))
+    assert offer["poziom"] == "Senior" and _eval_seniority(offer, profile, cfg).status == "fail"
+    assert compact_offer_for_preselection(offer)["poziom"] == "Senior"
+
+    page = [{"title": "AI Engineer", "description": "We build agents.", "experienceRequirements.description": "Senior"}]
+    monkeypatch.setattr(web_scrapper, "scrape", lambda *a, **k: page)
+    monkeypatch.setattr(web_scrapper, "field_columns",
+                        lambda *a, **k: {"opis": ["description"], "poziom": ["experienceRequirements.description"]})
+    offer = web_scrapper.fetch_description({"link": "https://nofluffjobs.com/pl/job/x", "stanowisko": "AI Engineer", "poziom": ""})
+    assert offer["poziom"] == "Senior" and prepare_offers_for_analysis([offer])[0]["poziom"] == "Senior"
+
+    unlevelled = {"stanowisko": "AI Engineer", "poziom": "", "opis": "We build agents."}   # no level: as before
+    assert _eval_seniority(unlevelled, profile, cfg).status == "missing_llm"
 
 
 def test_what_the_website_does_not_show_stays_empty():

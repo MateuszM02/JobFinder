@@ -12,7 +12,7 @@ LISTING = [
     {"url": "https://justjoin.it/job-offer/b", "title": "Data Engineer", "company": "Beta", "salary": "", "salary_unit": ""},
 ]
 LISTING_FIELDS = {"stanowisko": ["title"], "firma": ["company"], "technologie": [], "wynagrodzenie": ["salary", "salary_unit"],
-                  "lokalizacja": [], "tryb_pracy": [], "link": []}
+                  "lokalizacja": [], "tryb_pracy": [], "poziom": [], "link": []}
 
 
 class FakeClaude:
@@ -54,6 +54,17 @@ def test_a_website_learned_before_links_were_asked_for_is_asked_again_when_recor
     assert field_columns("https://justjoin.it/x", "listing", LISTING, ask=claude) and len(claude.calls) == 2  # new site: asked once
 
 
+def test_offer_pages_learned_before_the_level_field_are_asked_about_it_once(cache_file):
+    page = [{"description": "We build agents.", "experienceRequirements.description": "Senior"}]
+    cache_file.write_text(json.dumps({"nofluffjobs.com": {"columns": {"offer": {
+        "columns": ["description", "experienceRequirements.description"], "fields": {"opis": ["description"]}}}}}))
+    claude = FakeClaude({"offer": {"opis": [], "poziom": ["experienceRequirements.description"]}})
+    for _ in range(2):
+        fields = field_columns("https://nofluffjobs.com/pl/job/x", "offer", page, ask=claude)
+        assert fields == {"opis": ["description"], "poziom": ["experienceRequirements.description"]}
+    assert len(claude.calls) == 1
+
+
 def test_the_cache_is_keyed_by_the_bare_website_address(cache_file):
     field_columns("https://www.justjoin.it/job-offers/wroclaw?remote=yes#x", "listing", LISTING,
                   ask=FakeClaude({"listing": LISTING_FIELDS}))
@@ -85,7 +96,7 @@ def test_offer_pages_ask_again_only_when_the_description_is_not_found(cache_file
     # no description in the known column and new columns: ask
     claude.answers["offer"] = {"opis": ["responsibilities", "requirements"]}
     fields = field_columns("https://justjoin.it/job-offer/c", "offer", [{"responsibilities": "Code", "requirements": "Python"}], ask=claude)
-    assert len(claude.calls) == 2 and fields == {"opis": ["description", "responsibilities", "requirements"]}
+    assert len(claude.calls) == 2 and fields == {"opis": ["description", "responsibilities", "requirements"], "poziom": []}
 
 
 def test_websites_and_page_kinds_are_kept_apart(cache_file):
@@ -110,7 +121,7 @@ def test_claudes_answer_keeps_only_real_columns_and_known_fields(monkeypatch):
     reply = '```json\n{"stanowisko": ["title", "invented"], "firma": "company", "unknown_field": ["salary"]}\n```'
     monkeypatch.setattr(schema_cache, "run_llm", lambda model, text: (reply, {"input_tokens": 5, "output_tokens": 2}))
     mapping, usage = schema_cache.ask_ai("listing", LISTING)
-    assert mapping == {"stanowisko": ["title"], "firma": [], "technologie": [], "wynagrodzenie": [], "lokalizacja": [], "tryb_pracy": [], "link": []}
+    assert mapping == {"stanowisko": ["title"], "firma": [], "technologie": [], "wynagrodzenie": [], "lokalizacja": [], "tryb_pracy": [], "poziom": [], "link": []}
     assert usage == "7 tokens (input: 5, output: 2)"
 
 
