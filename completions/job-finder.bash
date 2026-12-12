@@ -7,7 +7,7 @@ _job_finder_completions() {
   prev="${COMP_WORDS[COMP_CWORD-1]}"
 
   local commands="help version update doctor config web"
-  local flags="-h --help --version --cli --web --host --port --no-browser --websites --offers-to-scrape --offers-in-report --min-offers-for-report --max-pages-per-board --preselection-model --analysis-model"
+  local flags="-h --help --version --cli --web --host --port --no-browser --profile --websites --offers-to-scrape --offers-in-report --min-offers-for-report --max-pages-per-board --preselection-model --analysis-model"
   local config_actions="list get set reset"
   local config_keys="offers_to_scrape offers_in_report min_offers_for_report max_pages_per_board llm.preselection_model llm.analysis_model websites search_filters.min_salary_pln search_filters.seniority search_filters.contract_types search_filters.required_keywords search_filters.excluded_keywords search_filters.excluded_companies criteria.stanowisko.mode criteria.technologie.mode criteria.technologie.match_mode criteria.technologie.min_match criteria.wynagrodzenie.mode criteria.lokalizacja.mode criteria.tryb_pracy.mode criteria.preferencje.mode"
 
