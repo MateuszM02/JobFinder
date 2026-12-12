@@ -126,7 +126,9 @@ problem is printed as a `[WARNING] Report check: ...`:
 
 Running bare `job-finder` (or `jobFinder`) opens the built-in, zero-dependency Python localhost studio to view and modify every config value in `YourData/settings.toml`, `YourData/websites.toml`, and `YourData/user_profile.toml`, toggle criteria between **Preference** and **Mandatory** modes, manage search presets, browse reports, and dry-run your filters before spending any LLM tokens. The **Search Online (AI)**
 button (tab 5) runs the real search with the selected profile: it scrapes the job boards and makes LLM calls, shows every
-step live with timestamps and INFO/WARNING/ERROR labels, can be stopped, and ends with **View Report** and **Download Report**. Pass `--cli` to run the scraping & AI ranking pipeline in the terminal:
+step live with timestamps and INFO/WARNING/ERROR labels, can be stopped, and ends with **View Report** and **Download Report**.
+If the AI's CLI is not logged in, a search first opens its login (e.g. `claude auth login`) in a new window and
+continues once you have signed in in the browser. Pass `--cli` to run the scraping & AI ranking pipeline in the terminal:
 
 ```sh
 job-finder                     # opens http://127.0.0.1:8765 (alias: jobFinder)

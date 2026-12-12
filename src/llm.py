@@ -1,5 +1,6 @@
 from collections import Counter
 import json
+import os
 import shutil
 import subprocess
 import threading
@@ -71,6 +72,33 @@ def ai_problem(timeout=45):
     if line.lower().startswith("[ok]"):
         return None
     return line.split("AI:", 1)[1].strip() if line else f"'{SCRAPER_COMMAND} doctor' did not report the AI"
+
+
+LOGIN_COMMANDS = ("claude auth login", "codex login")   # the AIs' own login commands, as the scraper names them
+LOGIN_TIMEOUT = 10 * 60   # seconds to sign in
+
+
+def ensure_ai_ready(timeout=LOGIN_TIMEOUT):
+    """None when the AI is ready, else what is wrong. A logged-out CLI gets its own login started in a new
+    window (it opens the sign-in page in the browser); once that window is done, the AI is checked again."""
+    problem = ai_problem()
+    login = next((cmd for cmd in LOGIN_COMMANDS if problem and problem.rstrip(". ").endswith("Run: " + cmd)), None)
+    exe = login and shutil.which(login.split()[0])
+    if not exe:
+        return problem
+    print(f"[WARNING] {problem.split(' Run:')[0]} Opening its login ({login}) in a new window: sign in there "
+          f"(the search waits up to {timeout // 60} min)...", flush=True)
+    new_window = {"creationflags": subprocess.CREATE_NEW_CONSOLE} if os.name == "nt" else {}
+    try:
+        subprocess.run([exe, *login.split()[1:]], timeout=timeout, **new_window)
+    except subprocess.TimeoutExpired:
+        return f"the login was not finished in {timeout // 60} min. {problem}"
+    except OSError as e:
+        return f"could not start {login}: {e}. {problem}"
+    problem = ai_problem()
+    if problem is None:
+        print("[INFO] AI: logged in")
+    return problem
 
 
 def extract_json(text):
