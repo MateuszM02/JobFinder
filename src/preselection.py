@@ -78,20 +78,20 @@ def preselect(offers, profile, round_number=1):
 
 
 def preselect_offers(offers, profile):
-    """Deduplicate cross-board listings, reject mandatory-failing offers algorithmically, then preselect with AI."""
+    """Reject mandatory-failing offers algorithmically, collapse the same job listed twice, then preselect with AI."""
     watch = Stopwatch()
-    deduped, dedup_dropped = deduplicate_offers(offers)
-    if dedup_dropped:
-        print(f"[INFO] Cross-board dedup: dropped {dedup_dropped} duplicate offer(s) before LLM")
-    report = filter_offers(deduped, profile)
+    report = filter_offers(offers, profile)
     if report.rejected:
         breakdown = ", ".join(f"{k}: {v}" for k, v in sorted(report.rejection_counts.items()))
-        print(f"[INFO] Algorithmic pre-filter: kept {len(report.kept)}/{len(deduped)} offers "
+        print(f"[INFO] Algorithmic pre-filter: kept {len(report.kept)}/{len(offers)} offers "
               f"(rejected {len(report.rejected)} before LLM: {breakdown})")
-    if not report.kept:
+    deduped, dedup_dropped = deduplicate_offers(report.kept)
+    if dedup_dropped:
+        print(f"[INFO] Dedup: dropped {dedup_dropped} offer(s) listed twice (other city or job board) before LLM")
+    if not deduped:
         print(f"[INFO] Preselection kept 0/{len(offers)} offers in {watch} (0 AI calls)")
         return []
     print(f"[INFO] Preselecting the {LIST_MAX_COUNT} offers closest to your profile with the AI ({PRESELECTION_MODEL})...")
-    picked = preselect(report.kept, profile)
+    picked = preselect(deduped, profile)
     print(f"[INFO] Preselection kept {len(picked)}/{len(offers)} offers in {watch}")
     return picked
