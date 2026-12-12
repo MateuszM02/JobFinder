@@ -45,9 +45,10 @@ def test_many_offers_go_through_batches_then_a_final_round(claude, capsys):
     assert len(kept) == 10
     out = capsys.readouterr().out
     assert "Preselection round 1: 799 offers in 4 batches of up to 200" in out
-    assert "Preselection round 1, batch 4/4: kept 10 of 199 offers" in out
+    assert "Preselection round 1, batch 4/4: giving fast 199 offers to pick the best 10..." in out
+    assert "Preselection round 1, batch 4/4: fast finished analysing 199 offers, kept 10 of 199 offers" in out
     assert "Preselection round 1 done: 40 offers go on to the next round" in out
-    assert "Preselection final round: kept 10 of 40 offers" in out
+    assert "Preselection final round: fast finished analysing 40 offers, kept 10 of 40 offers" in out
 
 
 def test_a_second_round_of_batches_when_the_survivors_are_too_many(claude):

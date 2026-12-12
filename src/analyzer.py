@@ -25,7 +25,7 @@ def analyze_offers(offers, user_profile):
     )
     model = config.ANALYSIS_MODEL
 
-    print(f"[INFO] The AI ({model}) is ranking and describing {len(offers)} offers (usually 30-60 s)...")
+    print(f"[INFO] Report: giving {model} {len(offers)} offers to rank and describe (usually 30-60 s)...")
     watch = Stopwatch()
 
     parts = [
@@ -39,7 +39,7 @@ def analyze_offers(offers, user_profile):
     stdin_text = "\n\n".join(parts)
     reply, usage = run_llm(model, stdin_text)
 
-    print(f"[INFO] AI analysis of {len(offers)} offers done in {watch}, used {describe_usage(usage)}")
+    print(f"[INFO] Report: {model} finished analysing {len(offers)} offers in {watch}, used {describe_usage(usage)}")
 
     report = extract_json(reply)
     if not isinstance(report, dict):
