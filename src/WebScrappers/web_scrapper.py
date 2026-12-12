@@ -142,7 +142,7 @@ def scrape_listings(site, urls, max_records):
 def fetch_website(site, max_records, profile, listings=listings_for):
     """Up to max_records offers from one website of websites.toml: its listing pages (found once for
     your profile and kept), in order until there are enough."""
-    print(f"[INFO] {site}: scraping up to {max_records} offers...")
+    print(f"[INFO] {site}: searching for up to {max_records} offers...")
     try:
         urls, cached = listings(site, profile)
     except ListingError as e:
@@ -158,7 +158,7 @@ def fetch_website(site, max_records, profile, listings=listings_for):
             print(f"[WARNING] {e}")
     if not offers:
         forget_listings(site)            # the next run looks for them again
-    print(f"[INFO] {site} offers: {len(offers)}")
+    print(f"[INFO] {site}: found {len(offers)} offers")
     return offers
 
 

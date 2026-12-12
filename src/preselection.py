@@ -30,6 +30,7 @@ def pick(offers, profile, label):
     sections.append("CANDIDATE PROFILE:\n" + compact_json(profile))
     sections.append("OFFERS:\n" + "\n".join(f"{i}. {compact_json(o)}" for i, o in numbered.items()))
     stdin_text = "\n\n".join(sections)
+    print(f"[INFO] Preselection {label}: giving {PRESELECTION_MODEL} {len(offers)} offers to pick the best {SUMMARIZE_MAX_COUNT}...")
     reply, usage = run_llm(PRESELECTION_MODEL, stdin_text)
     took = f"{watch}, {describe_usage(usage)}"
 
@@ -42,7 +43,7 @@ def pick(offers, profile, label):
         if isinstance(n, int) and not isinstance(n, bool) and n in numbered
     )  # keeps order, drops repeats and booleans
     kept = [offers[n - 1] for n in picked][:SUMMARIZE_MAX_COUNT]
-    print(f"[INFO] Preselection {label}: kept {len(kept)} of {len(offers)} offers ({took})")
+    print(f"[INFO] Preselection {label}: {PRESELECTION_MODEL} finished analysing {len(offers)} offers, kept {len(kept)} of {len(offers)} offers ({took})")
     return kept
 
 
@@ -53,7 +54,6 @@ def preselect(offers, profile, round_number=1):
         return []
     if len(offers) <= PRESELECTION_BATCH:
         label = "final round" if round_number > 1 else "(one batch)"
-        print(f"[INFO] Preselection {label}: the AI picks the best {SUMMARIZE_MAX_COUNT} of {len(offers)} offers...")
         return pick(offers, profile, label)
 
     batches = [offers[i:i + PRESELECTION_BATCH] for i in range(0, len(offers), PRESELECTION_BATCH)]
