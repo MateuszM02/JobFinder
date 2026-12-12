@@ -29,6 +29,7 @@ from timing import Stopwatch
 # The profile values the listings depend on: they are looked for again when one of these changes.
 SEARCH_FIELDS = ("stanowisko", "technologie", "lokalizacja", "tryb_pracy")
 MAX_LINKS = 600 # links shown to the AI at once
+KEPT_SEARCHES = 10 # searches (profiles) whose listing pages a website keeps
 
 INSTRUCTIONS = """\
 You help a job search program find the pages of a job board that list job offers.
@@ -164,28 +165,37 @@ def find_listings(site, profile, read=read_links, ask=ask_ai, avoid=()):
     return best
 
 
+def _kept(site_cache):
+    """The website's kept searches, newest first (one dict before searches were kept per profile)."""
+    entries = site_cache.get("listings") or []
+    entries = [entries] if isinstance(entries, dict) else entries
+    return [e for e in entries if isinstance(e, dict) and isinstance(e.get("for"), dict) and e.get("urls")]
+
+
 def known_listings(site, profile):
     """The listing pages kept for this website and profile, or None."""
-    entry = load_cache().get(site, {}).get("listings")
-    if entry and isinstance(entry.get("for"), dict) and search_of(entry["for"]) == search_of(profile) and entry.get("urls"):
-        return entry["urls"]
-    return None
+    search = search_of(profile)
+    return next((e["urls"] for e in _kept(load_cache().get(site, {})) if search_of(e["for"]) == search), None)
 
 
 def save_listings(site, profile, urls):
+    """Keep this search's listing pages (none: forget them), next to other profiles' searches."""
     with CACHE_LOCK:
         cache = load_cache()
         site_cache = cache.setdefault(site, {})
-        if urls:
-            site_cache["listings"] = {"for": search_of(profile), "urls": urls}
+        search = search_of(profile)
+        entries = [e for e in _kept(site_cache) if search_of(e["for"]) != search]
+        entries = ([{"for": search, "urls": urls}] if urls else []) + entries
+        if entries:
+            site_cache["listings"] = entries[:KEPT_SEARCHES]
         else:
             site_cache.pop("listings", None)
         save_cache(cache)
 
 
-def forget_listings(site):
-    """Drop the website's kept listing pages: the next run looks for them again."""
-    save_listings(site, None, [])
+def forget_listings(site, profile):
+    """Drop the listing pages kept for this website and profile: the next run looks for them again."""
+    save_listings(site, profile, [])
 
 
 def listings_for(site, profile, fresh=False, avoid=(), find=find_listings):

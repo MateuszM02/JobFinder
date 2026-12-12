@@ -2,7 +2,7 @@
 
 {
   "justjoin.it": {
-    "listings": {"for": {the profile values they fit}, "urls": [its listing pages]},   (listing_finder.py)
+    "listings": [{"for": {the profile values they fit}, "urls": [its listing pages]}, ...],   (listing_finder.py, newest first)
     "columns": {
       "listing": {"columns": [every column the AI has seen], "fields": {"stanowisko": ["title"], ...}},
       "offer": {"columns": [...], "fields": {"opis": ["description"]}}

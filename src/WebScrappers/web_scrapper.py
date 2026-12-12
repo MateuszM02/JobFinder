@@ -170,7 +170,7 @@ def fetch_website(site, max_records, profile, listings=listings_for):
         except ListingError as e:
             print(f"[WARNING] {e}")
     if not offers:
-        forget_listings(site)            # the next run looks for them again
+        forget_listings(site, profile)   # the next run looks for them again
     print(f"[INFO] {site}: found {len(offers)} offers")
     return offers
 

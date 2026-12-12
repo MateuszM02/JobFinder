@@ -136,7 +136,7 @@ class Listings:
 @pytest.fixture
 def forgotten(monkeypatch):
     sites = []
-    monkeypatch.setattr(web_scrapper, "forget_listings", sites.append)
+    monkeypatch.setattr(web_scrapper, "forget_listings", lambda site, profile: sites.append(site))
     return sites
 
 

@@ -156,9 +156,9 @@ def test_listings_are_found_once_then_kept(cache_file, capsys):
     assert listings_for("www.jobs.pl", PROFILE, find=find) == (urls, True)           # kept
     assert len(find.calls) == 1
     saved = json.loads(cache_file.read_text(encoding="utf-8"))
-    assert saved["www.jobs.pl"]["listings"] == {
+    assert saved["www.jobs.pl"]["listings"] == [{
         "for": {"stanowisko": "Junior AI Developer", "technologie": ["Python", "PyTorch"], "lokalizacja": "Wrocław lub Opole", "tryb_pracy": ["remote"]},
-        "urls": ["https://jobs.pl/s/city,Wroclaw", "https://jobs.pl/s/city,Remote"]}
+        "urls": ["https://jobs.pl/s/city,Wroclaw", "https://jobs.pl/s/city,Remote"]}]
     out = capsys.readouterr().out
     assert "looking for its listing pages that fit your search" in out and "listing pages known from schema_cache.json" in out
 
@@ -169,6 +169,19 @@ def test_listings_kept_when_work_mode_was_text_are_still_used(cache_file):
     listings_for("jobs.pl", PROFILE | {"tryb_pracy": "Zdalnie lub hybrydowo"}, find=find)
     listings_for("jobs.pl", PROFILE | {"tryb_pracy": ["remote", "hybrid"]}, find=find)
     assert len(find.calls) == 1
+
+
+def test_each_profile_keeps_its_listings_and_an_older_single_search_is_read(cache_file):
+    """Switching profiles (ai, cpp, ml) must not look for listing pages again each time."""
+    cpp = PROFILE | {"stanowisko": "C++ Developer"}
+    cache_file.write_text(json.dumps({"jobs.pl": {"listings": {"for": PROFILE, "urls": ["https://jobs.pl/ai"]}}}), encoding="utf-8")
+    find = finder(["https://jobs.pl/cpp"])
+    for profile in (PROFILE, cpp, PROFILE, cpp):
+        listings_for("jobs.pl", profile, find=find)
+    assert len(find.calls) == 1
+    assert known_listings("jobs.pl", PROFILE) == ["https://jobs.pl/ai"]
+    forget_listings("jobs.pl", cpp)
+    assert known_listings("jobs.pl", cpp) is None and known_listings("jobs.pl", PROFILE) == ["https://jobs.pl/ai"]
 
 
 @pytest.mark.parametrize("field, value", [("lokalizacja", "Kraków"), ("tryb_pracy", "Biuro"), ("stanowisko", "Senior"), ("technologie", ["Go"])])
@@ -190,7 +203,7 @@ def test_forgotten_listings_are_looked_for_again_and_the_columns_stay(cache_file
     cache_file.write_text(json.dumps({"jobs.pl": {"columns": {"listing": {"columns": ["t"], "fields": {}}}}}), encoding="utf-8")
     find = finder(["https://jobs.pl/a"])
     listings_for("jobs.pl", PROFILE, find=find)
-    forget_listings("jobs.pl")
+    forget_listings("jobs.pl", PROFILE)
     assert known_listings("jobs.pl", PROFILE) is None
     assert json.loads(cache_file.read_text(encoding="utf-8"))["jobs.pl"] == {"columns": {"listing": {"columns": ["t"], "fields": {}}}}
     listings_for("jobs.pl", PROFILE, find=find)
