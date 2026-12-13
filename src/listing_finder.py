@@ -10,9 +10,10 @@ websites.toml only needs its address ("bulldogjob.pl").
    and /job-offers/all-locations/c -> /job-offers/wroclaw/c). A built address is used, before the picked
    ones, only when it is on the website and its page links at least MIN_OFFER_LINKS pages of the website
    that no page read before links (its offers, not the menu): a made-up or empty page is dropped.
-3. The pages found are kept in schema_cache.json under the website ("listings"), with the profile values
-   they were found for: they are looked for again when those change, when they stop giving offers, or
-   when LISTINGS_VERSION changes (the AI is told to pick them differently).
+3. The pages found are kept in schema_cache.json under the website ("listings"), one entry per profile
+   (job-finder --profile): rewording its role or technologies keeps them; they are looked for again when
+   its location or work mode changes, when they stop giving offers, or when LISTINGS_VERSION changes
+   (the AI is told to pick them differently).
 """
 import json
 import os
@@ -21,6 +22,7 @@ import shutil
 import subprocess
 import tempfile
 
+import configuration
 from llm import describe_usage, extract_json, run_llm
 from criteria_engine import profile_work_modes
 from configuration import (
@@ -30,8 +32,9 @@ from configuration import (
 from schema_cache import CACHE_LOCK, load_cache, save_cache
 from timing import Stopwatch
 
-# The profile values the listings depend on: they are looked for again when one of these changes.
+# The profile values the AI picks listings by; a profile's kept pages are looked for again when PLACE_FIELDS change.
 SEARCH_FIELDS = ("stanowisko", "technologie", "lokalizacja", "tryb_pracy")
+PLACE_FIELDS = ("lokalizacja", "tryb_pracy")
 MAX_LINKS = 600 # links shown to the AI at once
 KEPT_SEARCHES = 10 # searches (profiles) whose listing pages a website keeps
 LISTINGS_VERSION = 3 # raise when INSTRUCTIONS pick pages differently: kept pages of another version are picked again
@@ -228,21 +231,28 @@ def _kept(site_cache):
     return [e for e in entries if isinstance(e, dict) and isinstance(e.get("for"), dict) and e.get("urls")]
 
 
+def _of_this_profile(entry, profile):
+    """Whether a kept entry is this run's profile (kept before entries named one: the very same search)."""
+    if "profile" in entry:
+        return entry["profile"] == configuration.PROFILE_NAME
+    return search_of(entry["for"]) == search_of(profile)
+
+
 def known_listings(site, profile):
-    """The listing pages kept for this website and profile, or None."""
-    search = search_of(profile)
-    return next((e["urls"] for e in _kept(load_cache().get(site, {}))
-                 if search_of(e["for"]) == search and e.get("version") == LISTINGS_VERSION), None)
+    """The listing pages kept for this website and profile, or None (also when its place changed)."""
+    place = {f: search_of(profile)[f] for f in PLACE_FIELDS}
+    return next((e["urls"] for e in _kept(load_cache().get(site, {})) if _of_this_profile(e, profile)
+                 and {f: search_of(e["for"])[f] for f in PLACE_FIELDS} == place and e.get("version") == LISTINGS_VERSION), None)
 
 
 def save_listings(site, profile, urls):
-    """Keep this search's listing pages (none: forget them), next to other profiles' searches."""
+    """Keep this profile's listing pages (none: forget them), next to other profiles'."""
     with CACHE_LOCK:
         cache = load_cache()
         site_cache = cache.setdefault(site, {})
-        search = search_of(profile)
-        entries = [e for e in _kept(site_cache) if search_of(e["for"]) != search]
-        entries = ([{"for": search, "urls": urls, "version": LISTINGS_VERSION}] if urls else []) + entries
+        entries = [e for e in _kept(site_cache) if not _of_this_profile(e, profile)]
+        entries = ([{"profile": configuration.PROFILE_NAME, "for": search_of(profile), "urls": urls,
+                     "version": LISTINGS_VERSION}] if urls else []) + entries
         if entries:
             site_cache["listings"] = entries[:KEPT_SEARCHES]
         else:
@@ -259,6 +269,7 @@ def listings_for(site, profile, fresh=False, avoid=(), find=find_listings):
     """(listing pages, whether they came from schema_cache.json). Finds and keeps them when needed."""
     if not fresh and (urls := known_listings(site, profile)):
         print(f"[INFO] {site}: listing pages known from {SCHEMA_CACHE_FILE.name}: {', '.join(urls)}")
+        save_listings(site, profile, urls)   # kept under the profile's name: rewording its role keeps them
         return urls, True
     print(f"[INFO] {site}: looking for its listing pages that fit your search (once; kept in {SCHEMA_CACHE_FILE.name})...")
     watch = Stopwatch()

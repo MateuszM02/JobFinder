@@ -5,6 +5,7 @@ import subprocess
 
 import pytest
 
+import configuration
 import llm
 import listing_finder
 import schema_cache
@@ -166,6 +167,7 @@ def test_a_website_whose_filters_are_unlinked_gets_their_addresses(monkeypatch):
 def cache_file(tmp_path, monkeypatch):
     path = tmp_path / "schema_cache.json"
     monkeypatch.setattr(schema_cache, "SCHEMA_CACHE_FILE", path)
+    monkeypatch.setattr(configuration, "PROFILE_NAME", "ai")
     return path
 
 
@@ -188,7 +190,7 @@ def test_listings_are_found_once_then_kept(cache_file, capsys):
     assert len(find.calls) == 1
     saved = json.loads(cache_file.read_text(encoding="utf-8"))
     assert saved["www.jobs.pl"]["listings"] == [{
-        "for": {"stanowisko": "Junior AI Developer", "technologie": ["Python", "PyTorch"], "lokalizacja": "Wrocław lub Opole", "tryb_pracy": ["remote"]},
+        "profile": "ai", "for": {"stanowisko": "Junior AI Developer", "technologie": ["Python", "PyTorch"], "lokalizacja": "Wrocław lub Opole", "tryb_pracy": ["remote"]},
         "urls": ["https://jobs.pl/s/city,Wroclaw", "https://jobs.pl/s/city,Remote"], "version": listing_finder.LISTINGS_VERSION}]
     out = capsys.readouterr().out
     assert "looking for its listing pages that fit your search" in out and "listing pages known from schema_cache.json" in out
@@ -202,18 +204,32 @@ def test_listings_kept_when_work_mode_was_text_are_still_used(cache_file):
     assert len(find.calls) == 1
 
 
-def test_each_profile_keeps_its_listings(cache_file):
-    """Switching profiles (ai, cpp, ml) must not look for listing pages again each time."""
+def test_each_profile_keeps_its_listings(cache_file, monkeypatch):
+    """Switching profiles (ai, cpp, ml) must not look for listing pages again each time. The ai pages were
+    kept before entries named their profile: found by their search, then kept under the name."""
     cpp = PROFILE | {"stanowisko": "C++ Developer"}
     kept = {"for": PROFILE, "urls": ["https://jobs.pl/ai"], "version": listing_finder.LISTINGS_VERSION}
     cache_file.write_text(json.dumps({"jobs.pl": {"listings": [kept]}}), encoding="utf-8")
     find = finder(["https://jobs.pl/cpp"])
-    for profile in (PROFILE, cpp, PROFILE, cpp):
-        listings_for("jobs.pl", profile, find=find)
+
+    def run(name, profile):
+        monkeypatch.setattr(configuration, "PROFILE_NAME", name)
+        return listings_for("jobs.pl", profile, find=find)[0]
+
+    assert [run("ai", PROFILE), run("cpp", cpp), run("ai", PROFILE), run("cpp", cpp)] == [["https://jobs.pl/ai"], ["https://jobs.pl/cpp"]] * 2
     assert len(find.calls) == 1
-    assert known_listings("jobs.pl", PROFILE) == ["https://jobs.pl/ai"]
     forget_listings("jobs.pl", cpp)
-    assert known_listings("jobs.pl", cpp) is None and known_listings("jobs.pl", PROFILE) == ["https://jobs.pl/ai"]
+    assert known_listings("jobs.pl", cpp) is None and run("ai", PROFILE) == ["https://jobs.pl/ai"]
+
+
+def test_rewording_a_profiles_role_or_technologies_keeps_its_listings(cache_file):
+    """Editing the role's title or the technologies of a profile asked the AI for its pages again each time."""
+    find = finder(["https://jobs.pl/a"])
+    listings_for("jobs.pl", PROFILE, find=find)
+    listings_for("jobs.pl", PROFILE | {"stanowisko": "Mid AI Engineer / LLM Engineer"}, find=find)
+    assert listings_for("jobs.pl", PROFILE | {"technologie": ["Python", "LLM", "MCP"]}, find=find) == (["https://jobs.pl/a"], True)
+    assert len(find.calls) == 1
+    assert len(json.loads(cache_file.read_text(encoding="utf-8"))["jobs.pl"]["listings"]) == 1   # one entry per profile
 
 
 @pytest.mark.parametrize("kept", [{"for": PROFILE, "urls": ["https://jobs.pl/wroclaw"]},          # one search per website
@@ -227,8 +243,8 @@ def test_listings_kept_before_the_narrow_pages_prompt_are_picked_again_once(cach
     assert len(find.calls) == 1
 
 
-@pytest.mark.parametrize("field, value", [("lokalizacja", "Kraków"), ("tryb_pracy", "Biuro"), ("stanowisko", "Senior"), ("technologie", ["Go"])])
-def test_listings_are_looked_for_again_when_the_search_changes(cache_file, field, value):
+@pytest.mark.parametrize("field, value", [("lokalizacja", "Kraków"), ("tryb_pracy", "Biuro")])
+def test_listings_are_looked_for_again_when_the_place_changes(cache_file, field, value):
     find = finder(["https://jobs.pl/a"])
     listings_for("jobs.pl", PROFILE, find=find)
     listings_for("jobs.pl", PROFILE | {field: value}, find=find)
