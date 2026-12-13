@@ -144,8 +144,9 @@ def test_batch_1_starts_over(monkeypatch, your_data):
     assert run_batch(monkeypatch, 1, bulldog)[1] == ["0", "1", "2", "3"]
     assert run_batch(monkeypatch, 2, {"bulldogjob.pl": ["new"] + bulldog["bulldogjob.pl"]})[1] == ["new", "4", "5", "6"]
     assert (your_data / "seen_offers.json").exists()
-    monkeypatch.setattr(configuration, "PROFILE_NAME", "ai")    # another profile has its own
-    assert run_batch(monkeypatch, 2, bulldog)[1] == ["0", "1", "2", "3"]
+    monkeypatch.setattr(configuration, "PROFILE_NAME", "ai")    # another profile has its own, none yet: by position
+    assert run_batch(monkeypatch, 3, bulldog)[1] == ["8", "9", "10", "11"]
+    assert run_batch(monkeypatch, 4, bulldog)[1] == ["12", "13", "14", "15"]
 
 
 def test_the_batch_is_a_setting_named_in_the_report_file():

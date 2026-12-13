@@ -186,11 +186,13 @@ def fetch_jobs(profile, fetch=fetch_website):
     by link, as lists shift between runs."""
     websites = config.WEBSITES
     per_website = max(1, config.OFFERS_MAX_COUNT // len(websites))
+    fetched = [fetch(site, config.BATCH * per_website, profile) for site in websites]
     given = set()
     if config.BATCH > 1 and seen_file().exists():
         given = set(json.loads(seen_file().read_text(encoding="utf-8")))
-    results = [[o for o in fetch(site, config.BATCH * per_website, profile) if _norm_url(o["link"]) not in given][:per_website]
-               for site in websites]
+    elif config.BATCH > 1:   # earlier batches ran before this file existed: they gave each website's first offers
+        given = {_norm_url(o["link"]) for result in fetched for o in result[:(config.BATCH - 1) * per_website]}
+    results = [[o for o in result if _norm_url(o["link"]) not in given][:per_website] for result in fetched]
     if config.BATCH > 1:
         print(f"[INFO] Batch {config.BATCH}: offers this profile was not given before ({len(given)} were): "
               + ", ".join(f"{site} {len(result)}" for site, result in zip(websites, results)))
@@ -203,7 +205,7 @@ def fetch_jobs(profile, fetch=fetch_website):
 
     found = sum(len(result) for result in results)
     print(f"[INFO] Offers from all websites: {len(offers)} ({found - len(offers)} duplicates dropped)")
-    seen_file().write_text(json.dumps(sorted(given | {_norm_url(o["link"]) for o in offers}), indent=0), encoding="utf-8")
+    seen_file().write_text(json.dumps(sorted(given | {_norm_url(o["link"]) for o in offers} - {""}), indent=0), encoding="utf-8")
     return offers
 
 
