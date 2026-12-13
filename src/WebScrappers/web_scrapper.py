@@ -136,17 +136,21 @@ def scrape_offers(url, max_records):
 
 
 def scrape_listings(site, urls, max_records):
-    """(offers, listing pages that gave none): the listings in order until there are enough offers."""
-    offers, failed = [], []
-    for url in urls:
+    """(offers, listing pages that gave none): max_records shared evenly by the listing pages, in order, what a
+    page lacks going to the next ones, so a broad first page can't take the whole share. Same link: kept once."""
+    offers, failed, seen = [], [], set()
+    for n, url in enumerate(urls):
         if len(offers) >= max_records:
             break
         try:
-            found = scrape_offers(url, max_records - len(offers))
+            found = scrape_offers(url, -(-(max_records - len(offers)) // (len(urls) - n)))
         except Exception as e:
             print(f"[WARNING] {site}: {url} could not be scraped: {e}")
             found = []
-        offers += found
+        for offer in found:
+            if not (key := _norm_url(offer.get("link"))) or key not in seen:   # no link: can't tell, keep it
+                seen.add(key)
+                offers.append(offer)
         if not found:
             failed.append(url)
     return offers, failed
@@ -154,7 +158,7 @@ def scrape_listings(site, urls, max_records):
 
 def fetch_website(site, max_records, profile, listings=listings_for):
     """Up to max_records offers from one website of websites.toml: its listing pages (found once for
-    your profile and kept), in order until there are enough."""
+    your profile and kept), sharing max_records."""
     print(f"[INFO] {site}: searching for up to {max_records} offers...")
     try:
         urls, cached = listings(site, profile)

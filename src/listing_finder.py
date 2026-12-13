@@ -8,7 +8,8 @@ websites.toml only needs its address ("bulldogjob.pl").
    listings are probably one click further (bulldogjob.pl: its main page -> "Oferty pracy" -> each city).
    As it can only answer with the numbers of links that exist, it can't make an address up.
 3. The pages found are kept in schema_cache.json under the website ("listings"), with the profile values
-   they were found for: they are looked for again when those change, or when they stop giving offers.
+   they were found for: they are looked for again when those change, when they stop giving offers, or
+   when LISTINGS_VERSION changes (the AI is told to pick them differently).
 """
 import json
 import os
@@ -30,6 +31,7 @@ from timing import Stopwatch
 SEARCH_FIELDS = ("stanowisko", "technologie", "lokalizacja", "tryb_pracy")
 MAX_LINKS = 600 # links shown to the AI at once
 KEPT_SEARCHES = 10 # searches (profiles) whose listing pages a website keeps
+LISTINGS_VERSION = 2 # raise when INSTRUCTIONS pick pages differently: kept pages of another version are picked again
 
 INSTRUCTIONS = """\
 You help a job search program find the pages of a job board that list job offers.
@@ -40,14 +42,21 @@ The candidate's search:
 {search}
 
 Answer with link numbers only:
-- "listings": up to {listings} LISTING pages, best first. A listing page shows many job offers (search
-  results, the offers of a city, remote offers, the offers of a field). Best are pages filtered to where
-  the candidate can work: their city, and remote offers if they accept remote work. Next, pages of
-  their field (role or technologies) in any location. Last, the page with all offers. Never a page for
-  a city, region or country the candidate did not name: fewer pages are better than pages that do not
-  fit. Not a listing: a single offer, a company profile, an article, login, pricing or employer pages.
-- "explore": up to {explore} links marked "not read" that probably lead to better listings than the
-  ones above, e.g. the main job offers page when no city or remote listing is among these links.
+- "listings": up to {listings} LISTING pages, narrowest first. A listing page shows many job offers (search
+  results, the offers of a city, remote offers, the offers of a field). The program takes the same number
+  of offers from each, so a broad page wastes the room of a fitting one: pick the NARROWEST pages that
+  together still cover the search. Best are pages that combine the candidate's field (the category or
+  specialisation of their role, e.g. AI, backend) with where they can work (their city, or remote if they
+  accept remote work), e.g. a link whose address combines a category with a city or remote work, maybe
+  also a seniority filter that fits the role. Next, pages of their field in any location. A broad page
+  (a whole city or country, all categories, the whole board, or jobs outside their field) only when no
+  narrower listing is among the links, and last.
+  Never a page for a city, region or country the candidate did not name: fewer pages are better than
+  pages that do not fit. Not a listing: a single offer, a company profile, an article, login, pricing or
+  employer pages.
+- "explore": up to {explore} links marked "not read" that probably lead to narrower listings than the
+  ones above: when no listing combining their field and city or remote work is among these links, e.g.
+  the page of their city or of remote offers (often linking those per category) or the main offers page.
   [] when the listings above already fit the search.
 
 Reply with ONE JSON object and nothing else: {{"listings": [numbers], "explore": [numbers]}}
@@ -175,7 +184,8 @@ def _kept(site_cache):
 def known_listings(site, profile):
     """The listing pages kept for this website and profile, or None."""
     search = search_of(profile)
-    return next((e["urls"] for e in _kept(load_cache().get(site, {})) if search_of(e["for"]) == search), None)
+    return next((e["urls"] for e in _kept(load_cache().get(site, {}))
+                 if search_of(e["for"]) == search and e.get("version") == LISTINGS_VERSION), None)
 
 
 def save_listings(site, profile, urls):
@@ -185,7 +195,7 @@ def save_listings(site, profile, urls):
         site_cache = cache.setdefault(site, {})
         search = search_of(profile)
         entries = [e for e in _kept(site_cache) if search_of(e["for"]) != search]
-        entries = ([{"for": search, "urls": urls}] if urls else []) + entries
+        entries = ([{"for": search, "urls": urls, "version": LISTINGS_VERSION}] if urls else []) + entries
         if entries:
             site_cache["listings"] = entries[:KEPT_SEARCHES]
         else:
