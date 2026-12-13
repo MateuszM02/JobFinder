@@ -148,7 +148,7 @@ def scrape_listings(site, urls, max_records):
             print(f"[WARNING] {site}: {url} could not be scraped: {e}")
             found = []
         for offer in found:
-            if (key := _norm_url(offer["link"])) not in seen:
+            if not (key := _norm_url(offer.get("link"))) or key not in seen:   # no link: can't tell, keep it
                 seen.add(key)
                 offers.append(offer)
         if not found:

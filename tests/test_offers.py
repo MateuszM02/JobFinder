@@ -198,8 +198,8 @@ def forgotten(monkeypatch):
 
 def test_a_broad_first_listing_does_not_starve_the_narrow_ones(monkeypatch, forgotten):
     """justjoin.it: /job-offers/wroclaw (every category) took the whole share, /ai pages were never read."""
-    pages = {"all.pl": offers("all.pl", 100), "short.pl": offers("short.pl", 2),
-             "ai.pl": [{"link": "https://all.pl/0/"}] + offers("ai.pl", 50)}   # an offer on two pages
+    pages = {"all.pl": offers("all.pl", 100), "short.pl": offers("short.pl", 2) + [{"link": ""}, {"link": ""}],
+             "ai.pl": [{"link": "https://all.pl/0/"}] + offers("ai.pl", 50)}   # an offer on two pages; no link: both kept
     read = []
 
     def scrape_offers(url, max_records):
@@ -208,7 +208,7 @@ def test_a_broad_first_listing_does_not_starve_the_narrow_ones(monkeypatch, forg
 
     monkeypatch.setattr(web_scrapper, "scrape_offers", scrape_offers)
     assert len(fetch_website("jobs.pl", 30, PROFILE, Listings(list(pages)))) == 29
-    assert read == [("all.pl", 10), ("short.pl", 10), ("ai.pl", 18)]   # even shares, what short.pl lacks goes on
+    assert read == [("all.pl", 10), ("short.pl", 10), ("ai.pl", 16)]   # even shares, what short.pl lacks goes on
     assert forgotten == []
 
 
