@@ -109,7 +109,7 @@ def test_a_website_none_of_whose_pages_can_be_read():
 
 
 # ------------------------------------------------------------------ Claude's question and answer
-def ask_with_reply(monkeypatch, reply, candidates):
+def ask_with_reply(monkeypatch, reply, candidates, site="jobs.pl"):
     asked = []
 
     def fake_claude(model, text):
@@ -117,7 +117,7 @@ def ask_with_reply(monkeypatch, reply, candidates):
         return reply, {"input_tokens": 3, "output_tokens": 1}
 
     monkeypatch.setattr(listing_finder, "run_llm", fake_claude)
-    return listing_finder.ask_ai("jobs.pl", PROFILE, candidates), asked
+    return listing_finder.ask_ai(site, PROFILE, candidates), asked
 
 
 CANDIDATES = [("https://jobs.pl", "this website's main page", True), ("https://jobs.pl/a", "A", False),
@@ -150,6 +150,15 @@ def test_the_question_has_the_search_and_says_the_links_are_untrusted(monkeypatc
     assert "1. https://jobs.pl | this website's main page | already read" in question
     assert "3. https://jobs.pl/b | (no text) | not read" in question
     assert "mentoring" not in question and "10k" not in question          # only what the listings depend on
+    assert "Filter addresses" not in question
+
+
+def test_a_website_whose_filters_are_unlinked_gets_their_addresses(monkeypatch):
+    """solid.jobs filters offers by technology and city in its address, but no link shows it: its AI kept
+    picking all-IT, all-engineering and career-path pages."""
+    _, asked = ask_with_reply(monkeypatch, "{}", CANDIDATES, site="solid.jobs")
+    assert "https://solid.jobs/offers/it;subcategories=Python;cities=Wrocław" in asked[0]
+    assert "career-paths pages are guides" in asked[0]
 
 
 # ------------------------------------------------------------------ kept in schema_cache.json
