@@ -38,13 +38,14 @@ class Reader:
 class Claude:
     """Answers by link text: picks the links whose text is in `pick`, explores those in `explore`."""
 
-    def __init__(self, pick=(), explore=()):
-        self.pick, self.explore, self.asked = pick, explore, []
+    def __init__(self, pick=(), explore=(), built=()):
+        self.pick, self.explore, self.built, self.asked = pick, explore, list(built), []
 
     def __call__(self, site, profile, candidates):
         self.asked.append(candidates)
         number = {text: n for n, (url, text, read) in enumerate(candidates, 1)}
-        return ([number[t] for t in self.pick if t in number], [number[t] for t in self.explore if t in number], "1 tokens")
+        return ([number[t] for t in self.pick if t in number], [number[t] for t in self.explore if t in number],
+                self.built, "1 tokens")
 
 
 def test_listings_one_click_further_are_found():
@@ -86,6 +87,22 @@ def test_pages_that_gave_no_offers_are_not_picked_again():
     assert found == ["https://jobs.pl/offers/s/city,Remote"]
 
 
+def test_built_addresses_are_used_first_only_on_the_website_and_when_they_list_offers():
+    """justjoin.it links /job-offers/wroclaw and /job-offers/all-locations/c but not /job-offers/wroclaw/c."""
+    good, empty, missing = ("https://jobs.pl/offers/s/city,Wroclaw;skills,Python", "https://jobs.pl/offers/s/city,Opole;skills,Python",
+                            "https://jobs.pl/offers/s/skills,Python")
+    pages = {**PAGES,
+             good: [{"url": f"https://jobs.pl/o/{n}-python-dev/", "text": "Python Dev"} for n in range(3)] + PAGES["https://jobs.pl"],
+             empty: PAGES["https://jobs.pl"] + PAGES["https://jobs.pl/offers"] + [{"url": "https://jobs.pl/o/9-python", "text": ""}]}
+    reader = Reader(pages)
+    claude = Claude(pick=("Wrocław", "Remote"), explore=("Job offers",),
+                    built=("https://other.com/offers/s/skills,Python", empty, missing, good + "#top"))
+    assert find_listings("jobs.pl", PROFILE, read=reader, ask=claude) == [
+        good, "https://jobs.pl/offers/s/city,Wroclaw", "https://jobs.pl/offers/s/city,Remote"]
+    assert "https://other.com/offers/s/skills,Python" not in reader.read      # another host: not even read
+    assert reader.read[2:] == [empty, missing, good]
+
+
 def test_a_website_none_of_whose_pages_can_be_read():
     with pytest.raises(ListingError, match="jobs.pl: none of its pages could be read"):
         find_listings("jobs.pl", PROFILE, read=Reader({}), ask=Claude())
@@ -108,15 +125,16 @@ CANDIDATES = [("https://jobs.pl", "this website's main page", True), ("https://j
 
 
 def test_only_numbers_of_real_links_are_taken(monkeypatch):
-    (listings, explore, usage), _ = ask_with_reply(
-        monkeypatch, 'Here: {"listings": [2, 2, 99, 0, "3", true, 4, 5, 1], "explore": [3, 7, 4]}', CANDIDATES)
+    (listings, explore, built, usage), _ = ask_with_reply(
+        monkeypatch, 'Here: {"listings": [2, 2, 99, 0, "3", true, 4, 5, 1], "explore": [3, 7, 4], "built": [1, "https://jobs.pl/x"]}', CANDIDATES)
     assert listings == [2, 4, 5] and explore == [3, 4] and usage == "4 tokens (input: 3, output: 1)"
+    assert built == ["https://jobs.pl/x"]
 
 
-@pytest.mark.parametrize("reply", ["no idea", "[1, 2]", '{"listings": "2"}'])
+@pytest.mark.parametrize("reply", ["no idea", "[1, 2]", '{"listings": "2", "built": "https://jobs.pl/x"}'])
 def test_an_unusable_answer_picks_nothing(monkeypatch, reply):
-    (listings, explore, _), _ = ask_with_reply(monkeypatch, reply, CANDIDATES)
-    assert listings == [] and explore == []
+    (listings, explore, built, _), _ = ask_with_reply(monkeypatch, reply, CANDIDATES)
+    assert listings == [] and explore == [] and built == []
 
 
 def test_the_question_has_the_search_and_says_the_links_are_untrusted(monkeypatch):
@@ -126,6 +144,9 @@ def test_the_question_has_the_search_and_says_the_links_are_untrusted(monkeypatc
     assert "- location: Wrocław lub Opole" in question and "- technologies: Python, PyTorch" in question
     assert "Never a page for a city, region or country the candidate did not name" in question
     assert "narrowest first" in question and "combines a category with a city or remote work" in question
+    # a C++ run got ~600 of 768 offers from city-only and all-categories pages picked next to C++ ones
+    assert "NEVER pick a location-only, all-categories or generic page when any page of their field" in question
+    assert "career-path" in question
     assert "1. https://jobs.pl | this website's main page | already read" in question
     assert "3. https://jobs.pl/b | (no text) | not read" in question
     assert "mentoring" not in question and "10k" not in question          # only what the listings depend on
@@ -187,7 +208,8 @@ def test_each_profile_keeps_its_listings(cache_file):
 
 
 @pytest.mark.parametrize("kept", [{"for": PROFILE, "urls": ["https://jobs.pl/wroclaw"]},          # one search per website
-                                  [{"for": PROFILE, "urls": ["https://jobs.pl/wroclaw"]}]])       # one per profile
+                                  [{"for": PROFILE, "urls": ["https://jobs.pl/wroclaw"]}],        # one per profile
+                                  [{"for": PROFILE, "urls": ["https://jobs.pl/wroclaw"], "version": 2}]])  # city-only picks
 def test_listings_kept_before_the_narrow_pages_prompt_are_picked_again_once(cache_file, kept):
     cache_file.write_text(json.dumps({"jobs.pl": {"listings": kept}}), encoding="utf-8")
     find = finder(["https://jobs.pl/wroclaw/ai"])

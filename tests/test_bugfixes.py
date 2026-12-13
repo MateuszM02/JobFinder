@@ -185,6 +185,6 @@ def test_bug9_listing_finder_and_host_ignore_malformed_links():
 
     def fake_ask(site, profile, candidates):
         idx = next(i for i, (u, _, _) in enumerate(candidates, 1) if u == "https://jobs.pl/python")
-        return [idx], [], "10 tokens"
+        return [idx], [], [], "10 tokens"
 
     assert listing_finder.find_listings("jobs.pl", {}, read=fake_read, ask=fake_ask) == ["https://jobs.pl/python"]
