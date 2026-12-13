@@ -126,6 +126,9 @@ def test_the_question_has_the_search_and_says_the_links_are_untrusted(monkeypatc
     assert "- location: Wrocław lub Opole" in question and "- technologies: Python, PyTorch" in question
     assert "Never a page for a city, region or country the candidate did not name" in question
     assert "narrowest first" in question and "combines a category with a city or remote work" in question
+    # a C++ run got ~600 of 768 offers from city-only and all-categories pages picked next to C++ ones
+    assert "NEVER pick a location-only, all-categories or generic page when any page of their field" in question
+    assert "career-path" in question
     assert "1. https://jobs.pl | this website's main page | already read" in question
     assert "3. https://jobs.pl/b | (no text) | not read" in question
     assert "mentoring" not in question and "10k" not in question          # only what the listings depend on
@@ -187,7 +190,8 @@ def test_each_profile_keeps_its_listings(cache_file):
 
 
 @pytest.mark.parametrize("kept", [{"for": PROFILE, "urls": ["https://jobs.pl/wroclaw"]},          # one search per website
-                                  [{"for": PROFILE, "urls": ["https://jobs.pl/wroclaw"]}]])       # one per profile
+                                  [{"for": PROFILE, "urls": ["https://jobs.pl/wroclaw"]}],        # one per profile
+                                  [{"for": PROFILE, "urls": ["https://jobs.pl/wroclaw"], "version": 2}]])  # city-only picks
 def test_listings_kept_before_the_narrow_pages_prompt_are_picked_again_once(cache_file, kept):
     cache_file.write_text(json.dumps({"jobs.pl": {"listings": kept}}), encoding="utf-8")
     find = finder(["https://jobs.pl/wroclaw/ai"])

@@ -31,7 +31,7 @@ from timing import Stopwatch
 SEARCH_FIELDS = ("stanowisko", "technologie", "lokalizacja", "tryb_pracy")
 MAX_LINKS = 600 # links shown to the AI at once
 KEPT_SEARCHES = 10 # searches (profiles) whose listing pages a website keeps
-LISTINGS_VERSION = 2 # raise when INSTRUCTIONS pick pages differently: kept pages of another version are picked again
+LISTINGS_VERSION = 3 # raise when INSTRUCTIONS pick pages differently: kept pages of another version are picked again
 
 INSTRUCTIONS = """\
 You help a job search program find the pages of a job board that list job offers.
@@ -43,21 +43,25 @@ The candidate's search:
 
 Answer with link numbers only:
 - "listings": up to {listings} LISTING pages, narrowest first. A listing page shows many job offers (search
-  results, the offers of a city, remote offers, the offers of a field). The program takes the same number
-  of offers from each, so a broad page wastes the room of a fitting one: pick the NARROWEST pages that
-  together still cover the search. Best are pages that combine the candidate's field (the category or
-  specialisation of their role, e.g. AI, backend) with where they can work (their city, or remote if they
-  accept remote work), e.g. a link whose address combines a category with a city or remote work, maybe
-  also a seniority filter that fits the role. Next, pages of their field in any location. A broad page
-  (a whole city or country, all categories, the whole board, or jobs outside their field) only when no
-  narrower listing is among the links, and last.
+  results, the offers of a field, a technology, a city or remote work). The program takes the same number
+  of offers from each and itself drops offers outside the candidate's location, so only pages of their
+  field help: a page filtered only by location (a city, remote work, a country) or an all-categories,
+  whole-board or generic-profession page (e.g. programmer, IT) fills its share with other fields' offers.
+  Best are pages that combine the candidate's field (the technology, category or specialisation of their
+  role, e.g. C++, AI; a technology beats a broad category like backend) with where they can work (their
+  city, or remote if they accept remote work),
+  e.g. a link whose address combines a category with a city or remote work, maybe also a seniority filter
+  that fits the role. Next, pages of their field in ANY location: one always beats a location-only page.
+  NEVER pick a location-only, all-categories or generic page when any page of their field, technology or
+  role is among the links; such a page only when the website has no page of their field at all, even
+  after exploring.
   Never a page for a city, region or country the candidate did not name: fewer pages are better than
-  pages that do not fit. Not a listing: a single offer, a company profile, an article, login, pricing or
-  employer pages.
-- "explore": up to {explore} links marked "not read" that probably lead to narrower listings than the
-  ones above: when no listing combining their field and city or remote work is among these links, e.g.
-  the page of their city or of remote offers (often linking those per category) or the main offers page.
-  [] when the listings above already fit the search.
+  pages that do not fit. Not a listing: a single offer, a company profile, an article, a career-path,
+  guide or salary page, login, pricing or employer pages.
+- "explore": up to {explore} links marked "not read" that probably lead to pages of their field: when
+  none is among these links, e.g. the main offers page or a page of technologies or categories; or when
+  no listing combines their field with their city or remote work, e.g. the page of their city or of
+  remote offers (often linking those per category). [] when the listings above already fit the search.
 
 Reply with ONE JSON object and nothing else: {{"listings": [numbers], "explore": [numbers]}}
 
