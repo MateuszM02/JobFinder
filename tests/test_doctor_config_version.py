@@ -184,3 +184,14 @@ def test_completions_cover_all_commands():
         assert cmd in zsh_txt
         assert cmd in bash_txt
         assert cmd in ps1_txt
+
+
+def test_completion_is_found_in_a_profile_outside_documents(tmp_path, monkeypatch):
+    """Documents redirected to OneDrive: install.ps1 wrote the completion to $PROFILE there, doctor warned anyway."""
+    profile = tmp_path / "OneDrive" / "Dokumenty" / "WindowsPowerShell" / "Microsoft.PowerShell_profile.ps1"
+    profile.parent.mkdir(parents=True)
+    profile.write_text("if (Test-Path 'x') { . 'C:\\JobFinder\\completions\\job-finder-completer.ps1' }", encoding="utf-8")
+    monkeypatch.setattr(doctor.sys, "platform", "win32")
+    monkeypatch.setattr(doctor.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(doctor.subprocess, "run", lambda *a, **k: type("R", (), {"stdout": f"{profile}\r\n"})())
+    assert doctor._completion_status() == ("OK", f"PowerShell completion registered ({profile})")
