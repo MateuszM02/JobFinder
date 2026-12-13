@@ -19,8 +19,8 @@ class Setting:
 
 SETTINGS_SPEC = [
     Setting(("offers_to_scrape",), "--offers-to-scrape", "count", "offers scraped from all job boards together"),
-    Setting(("batch",), "--batch", "count", "which offers_to_scrape offers to fetch: 1 = the first ones (e.g. 1-100), "
-            "2 = the next ones (101-200) and so on (default: 1)", optional=True),
+    Setting(("batch",), "--batch", "count", "which offers_to_scrape offers to fetch: 1 = the first ones, "
+            "2 and later = the next ones this profile was not given since its last batch 1 (default: 1)", optional=True),
     Setting(("offers_in_report",), "--offers-in-report", "count", "offers the AI keeps and describes in the report"),
     Setting(("offers_in_list",), "--offers-in-list", "count", "best offers kept in all: the report describes the first "
             "offers_in_report, a second file lists the rest without a summary (default: offers_in_report)", optional=True),

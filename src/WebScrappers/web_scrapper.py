@@ -175,15 +175,26 @@ def fetch_website(site, max_records, profile, listings=listings_for):
     return offers
 
 
+def seen_file():
+    """The links of the offers this profile was given since its last batch 1."""
+    return config.YOUR_DATA_DIR / (f"seen_offers_{config.PROFILE_NAME}.json" if config.PROFILE_NAME else "seen_offers.json")
+
+
 def fetch_jobs(profile, fetch=fetch_website):
     """Offers from every website, shared evenly and taken in turns so no website crowds out the others.
-    Batch 2 takes each website's next share: its offers past the ones batch 1 takes."""
+    Batch 2 and later take each website's first offers this profile was not given yet (batch 1 starts over):
+    by link, as lists shift between runs."""
     websites = config.WEBSITES
     per_website = max(1, config.OFFERS_MAX_COUNT // len(websites))
-    skip = (config.BATCH - 1) * per_website
-    results = [fetch(site, skip + per_website, profile)[skip:] for site in websites]
-    if skip:
-        print(f"[INFO] Batch {config.BATCH}: each website's offers {skip + 1}-{skip + per_website}: "
+    fetched = [fetch(site, config.BATCH * per_website, profile) for site in websites]
+    given = set()
+    if config.BATCH > 1 and seen_file().exists():
+        given = set(json.loads(seen_file().read_text(encoding="utf-8")))
+    elif config.BATCH > 1:   # earlier batches ran before this file existed: they gave each website's first offers
+        given = {_norm_url(o["link"]) for result in fetched for o in result[:(config.BATCH - 1) * per_website]}
+    results = [[o for o in result if _norm_url(o["link"]) not in given][:per_website] for result in fetched]
+    if config.BATCH > 1:
+        print(f"[INFO] Batch {config.BATCH}: offers this profile was not given before ({len(given)} were): "
               + ", ".join(f"{site} {len(result)}" for site, result in zip(websites, results)))
 
     offers, seen = [], set()
@@ -194,6 +205,7 @@ def fetch_jobs(profile, fetch=fetch_website):
 
     found = sum(len(result) for result in results)
     print(f"[INFO] Offers from all websites: {len(offers)} ({found - len(offers)} duplicates dropped)")
+    seen_file().write_text(json.dumps(sorted(given | {_norm_url(o["link"]) for o in offers} - {""}), indent=0), encoding="utf-8")
     return offers
 
 

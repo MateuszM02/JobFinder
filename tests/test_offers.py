@@ -107,19 +107,46 @@ def test_offers_are_shared_evenly_and_taken_in_turns():
                                            "https://justjoin.it/1", "https://bulldogjob.pl/2", "https://justjoin.it/2"]
 
 
-def test_batch_2_takes_each_websites_next_offers(monkeypatch):
-    """offers_to_scrape = 8 on 2 websites, batch 2: offers 5-8 of each, not the 1-4 that batch 1 gave."""
+def run_batch(monkeypatch, batch, lists):
+    """fetch_jobs for offers_to_scrape = 8 on 2 websites (4 each); lists: {site: its offers' numbers, in order}."""
     monkeypatch.setattr(configuration, "OFFERS_MAX_COUNT", 8)
-    monkeypatch.setattr(configuration, "BATCH", 2)
+    monkeypatch.setattr(configuration, "BATCH", batch)
     asked = []
 
     def fetch(site, max_records, profile):
         asked.append(max_records)
-        return offers(site, 6 if site == "bulldogjob.pl" else 2)   # justjoin.it has no second batch
+        return [{"link": f"https://{site}/{n}"} for n in lists.get(site, [])][:max_records]
 
-    result = fetch_jobs(PROFILE, fetch)
+    links = [o["link"].rsplit("/", 1)[1] for o in fetch_jobs(PROFILE, fetch)]
+    return asked, links
+
+
+@pytest.fixture
+def your_data(tmp_path, monkeypatch):
+    monkeypatch.setattr(configuration, "YOUR_DATA_DIR", tmp_path)
+    return tmp_path
+
+
+def test_batch_2_takes_each_websites_next_offers(monkeypatch, your_data):
+    """Batch 2 skips the offers batch 1 gave, wherever they are now: a new posting on top, a longer first page."""
+    bulldog = [str(n) for n in range(10)]
+    assert run_batch(monkeypatch, 1, {"bulldogjob.pl": bulldog, "justjoin.it": ["a", "b"]}) == \
+        ([4, 4], ["0", "a", "1", "b", "2", "3"])
+    asked, links = run_batch(monkeypatch, 2, {"bulldogjob.pl": ["new"] + bulldog, "justjoin.it": ["b", "c", "a"]})
     assert asked == [8, 8]
-    assert [o["link"] for o in result] == ["https://bulldogjob.pl/4", "https://bulldogjob.pl/5"]
+    assert links == ["new", "c", "4", "5", "6"]   # not 3 again (batch 1 gave it), nor b or a
+
+
+def test_batch_1_starts_over(monkeypatch, your_data):
+    bulldog = {"bulldogjob.pl": [str(n) for n in range(20)]}
+    run_batch(monkeypatch, 1, bulldog)
+    run_batch(monkeypatch, 2, bulldog)                          # 4-7
+    assert run_batch(monkeypatch, 1, bulldog)[1] == ["0", "1", "2", "3"]
+    assert run_batch(monkeypatch, 2, {"bulldogjob.pl": ["new"] + bulldog["bulldogjob.pl"]})[1] == ["new", "4", "5", "6"]
+    assert (your_data / "seen_offers.json").exists()
+    monkeypatch.setattr(configuration, "PROFILE_NAME", "ai")    # another profile has its own, none yet: by position
+    assert run_batch(monkeypatch, 3, bulldog)[1] == ["8", "9", "10", "11"]
+    assert run_batch(monkeypatch, 4, bulldog)[1] == ["12", "13", "14", "15"]
 
 
 def test_the_batch_is_a_setting_named_in_the_report_file():
