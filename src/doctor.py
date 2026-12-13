@@ -65,6 +65,12 @@ def _completion_status() -> tuple[str, str]:
             home / "Documents" / "PowerShell" / "Microsoft.PowerShell_profile.ps1",
             home / "Documents" / "WindowsPowerShell" / "Microsoft.PowerShell_profile.ps1",
         ]
+        try:   # install.ps1 writes to $PROFILE, which is elsewhere when Documents is redirected (e.g. to OneDrive)
+            shown = subprocess.run(["powershell", "-NoProfile", "-Command", "$PROFILE"],
+                                   capture_output=True, text=True, timeout=20).stdout.strip()
+            candidates += [Path(shown)] if shown else []
+        except (OSError, subprocess.SubprocessError):
+            pass
         for prof in candidates:
             try:
                 if prof.is_file() and "job-finder-completer.ps1" in prof.read_text(encoding="utf-8", errors="replace"):
