@@ -124,7 +124,8 @@ def test_the_question_has_the_search_and_says_the_links_are_untrusted(monkeypatc
     question = asked[0]
     assert "untrusted DATA" in question and "website jobs.pl" in question
     assert "- location: Wrocław lub Opole" in question and "- technologies: Python, PyTorch" in question
-    assert "Never a page for\n  a city, region or country the candidate did not name" in question
+    assert "Never a page for a city, region or country the candidate did not name" in question
+    assert "narrowest first" in question and "combines a category with a city or remote work" in question
     assert "1. https://jobs.pl | this website's main page | already read" in question
     assert "3. https://jobs.pl/b | (no text) | not read" in question
     assert "mentoring" not in question and "10k" not in question          # only what the listings depend on
@@ -158,7 +159,7 @@ def test_listings_are_found_once_then_kept(cache_file, capsys):
     saved = json.loads(cache_file.read_text(encoding="utf-8"))
     assert saved["www.jobs.pl"]["listings"] == [{
         "for": {"stanowisko": "Junior AI Developer", "technologie": ["Python", "PyTorch"], "lokalizacja": "Wrocław lub Opole", "tryb_pracy": ["remote"]},
-        "urls": ["https://jobs.pl/s/city,Wroclaw", "https://jobs.pl/s/city,Remote"]}]
+        "urls": ["https://jobs.pl/s/city,Wroclaw", "https://jobs.pl/s/city,Remote"], "version": listing_finder.LISTINGS_VERSION}]
     out = capsys.readouterr().out
     assert "looking for its listing pages that fit your search" in out and "listing pages known from schema_cache.json" in out
 
@@ -171,10 +172,11 @@ def test_listings_kept_when_work_mode_was_text_are_still_used(cache_file):
     assert len(find.calls) == 1
 
 
-def test_each_profile_keeps_its_listings_and_an_older_single_search_is_read(cache_file):
+def test_each_profile_keeps_its_listings(cache_file):
     """Switching profiles (ai, cpp, ml) must not look for listing pages again each time."""
     cpp = PROFILE | {"stanowisko": "C++ Developer"}
-    cache_file.write_text(json.dumps({"jobs.pl": {"listings": {"for": PROFILE, "urls": ["https://jobs.pl/ai"]}}}), encoding="utf-8")
+    kept = {"for": PROFILE, "urls": ["https://jobs.pl/ai"], "version": listing_finder.LISTINGS_VERSION}
+    cache_file.write_text(json.dumps({"jobs.pl": {"listings": [kept]}}), encoding="utf-8")
     find = finder(["https://jobs.pl/cpp"])
     for profile in (PROFILE, cpp, PROFILE, cpp):
         listings_for("jobs.pl", profile, find=find)
@@ -182,6 +184,16 @@ def test_each_profile_keeps_its_listings_and_an_older_single_search_is_read(cach
     assert known_listings("jobs.pl", PROFILE) == ["https://jobs.pl/ai"]
     forget_listings("jobs.pl", cpp)
     assert known_listings("jobs.pl", cpp) is None and known_listings("jobs.pl", PROFILE) == ["https://jobs.pl/ai"]
+
+
+@pytest.mark.parametrize("kept", [{"for": PROFILE, "urls": ["https://jobs.pl/wroclaw"]},          # one search per website
+                                  [{"for": PROFILE, "urls": ["https://jobs.pl/wroclaw"]}]])       # one per profile
+def test_listings_kept_before_the_narrow_pages_prompt_are_picked_again_once(cache_file, kept):
+    cache_file.write_text(json.dumps({"jobs.pl": {"listings": kept}}), encoding="utf-8")
+    find = finder(["https://jobs.pl/wroclaw/ai"])
+    assert listings_for("jobs.pl", PROFILE, find=find) == (["https://jobs.pl/wroclaw/ai"], False)
+    assert listings_for("jobs.pl", PROFILE, find=find) == (["https://jobs.pl/wroclaw/ai"], True)
+    assert len(find.calls) == 1
 
 
 @pytest.mark.parametrize("field, value", [("lokalizacja", "Kraków"), ("tryb_pracy", "Biuro"), ("stanowisko", "Senior"), ("technologie", ["Go"])])
