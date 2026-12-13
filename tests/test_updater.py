@@ -51,6 +51,21 @@ def _make_test_installer(tmp_path: Path, marker: Path) -> Path:
     return script
 
 
+def test_windows_installer_runs_in_a_new_window_after_job_finder_exits(tmp_path, monkeypatch, capsys):
+    """Run in-process, install.ps1 deleted the environment job-finder was running from and left it broken."""
+    (tmp_path / "install.ps1").write_text("", encoding="utf-8")
+    started = []
+    monkeypatch.delenv("JOB_FINDER_TEST_INSTALLER", raising=False)
+    monkeypatch.setattr(updater.sys, "platform", "win32")
+    monkeypatch.setattr(updater.subprocess, "run", lambda *a, **k: pytest.fail("installer run while job-finder runs"))
+    monkeypatch.setattr(updater.subprocess, "Popen", lambda cmd, **kw: started.append((cmd, kw)))
+    assert updater._run_installer(tmp_path)
+    (cmd, kw), = started
+    assert f"Wait-Process -Id {os.getpid()}" in cmd[-1] and str(tmp_path / "install.ps1") in cmd[-1]
+    assert kw["creationflags"] == getattr(subprocess, "CREATE_NEW_CONSOLE", 0x10)
+    assert "as soon as job-finder exits" in capsys.readouterr().out
+
+
 def test_version_info_reads_git_head_and_pyproject(tmp_path):
     _, _, local = _init_bare_and_clone(tmp_path, version="0.3.1")
     info = updater.get_app_version_info(local)

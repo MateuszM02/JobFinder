@@ -45,6 +45,13 @@ if (-not (Test-Command git)) {
     throw "Git is needed to download IntelligentWebScraper. Install it (winget install Git.Git, or https://git-scm.com/downloads), open a new terminal and run this script again."
 }
 
+# Reinstalling while job-finder runs (its web UI too) deletes the environment it runs from and leaves the command broken.
+$toolDir = if (Test-Command uv) { "$(uv tool dir)".Trim() } else { Join-Path $env:APPDATA "uv\tools" }
+$running = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and (
+    $_.ExecutablePath.StartsWith((Join-Path $toolDir "job-finder\"), [StringComparison]::OrdinalIgnoreCase) -or
+    $_.ExecutablePath -like (Join-Path $toolBin "job*finder*.exe")) })
+if ($running) { throw "job-finder is running (process $($running.ProcessId -join ', ')). Close it and its web UI, then run this script again." }
+
 Get-Scraper $scraperDir
 
 # Your profile, search settings and websites: started from the example once, never overwritten afterwards;

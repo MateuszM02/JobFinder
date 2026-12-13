@@ -372,7 +372,14 @@ def _run_installer(repo_root: Path, force: bool = False) -> bool:
         if not ps1.is_file():
             print(f"job-finder: error: installer not found at {ps1}", file=sys.stderr)
             return False
-        cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps1)]
+        # The installer replaces job-finder's own Python environment, which Windows can't do while this process
+        # runs from it (the files are locked and the command is left broken): run it in a new window after exit.
+        script = (f"Wait-Process -Id {os.getpid()} -ErrorAction SilentlyContinue; Start-Sleep 1; "
+                  f"try {{ & '{ps1}' }} finally {{ Read-Host 'Press Enter to close' }}")
+        subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script],
+                         cwd=str(repo_root), creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0x10))
+        print("update: the installer opens in a new window as soon as job-finder exits.")
+        return True
     else:
         sh_path = repo_root / "install.sh"
         if not sh_path.is_file():
