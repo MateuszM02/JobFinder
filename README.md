@@ -157,7 +157,7 @@ has a `job-finder` option that overrides it for one run, without changing the fi
 | Setting | Option | Default | Meaning |
 |---|---|---|---|
 | `offers_to_scrape` | `--offers-to-scrape N` | `1000` | Offers scraped from all job boards together (shared evenly) |
-| `batch` | `--batch N` | `1` | Which `offers_to_scrape` offers: 1 = offers 1-1000, 2 = 1001-2000, ... (each website's next share; its earlier pages are scraped again, without AI calls) |
+| `batch` | `--batch N` | `1` | Which `offers_to_scrape` offers: 1 = the first ones, 2 and later = the next ones each website has that this profile was not given since its last batch 1 (kept by link in `YourData/seen_offers[_PROFILE].json`, so new postings and changed listing pages don't repeat or skip offers; earlier pages are scraped again, without AI calls) |
 | `offers_in_report` | `--offers-in-report N` | `10` | Offers the AI keeps and describes in the report |
 | `offers_in_list` | `--offers-in-list N` | `offers_in_report` | Best offers kept in all (at most 100). Those past `offers_in_report` are saved, ranked, in a second file `..._ranksA-B.txt` with their listing data (title, company, salary, technologies, location, work mode, link) and no summary. Optional |
 | `min_offers_for_report` | `--min-offers-for-report N` | `5` | Fewer kept offers than this: no report |

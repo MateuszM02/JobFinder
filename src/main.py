@@ -37,7 +37,7 @@ def full_pipeline():
     print(f"[INFO] Looking for: {user_profile['stanowisko']} ({user_profile['lokalizacja']}, {', '.join(user_profile['tryb_pracy'])})")
     print(f"[INFO] Websites: {', '.join(config.WEBSITES)}")
     listed = f", {config.LIST_MAX_COUNT} kept in all" if config.LIST_MAX_COUNT > config.SUMMARIZE_MAX_COUNT else ""
-    batch = f" (batch {config.BATCH}: offers {config.OFFSET + 1}-{config.OFFSET + config.OFFERS_MAX_COUNT})" if config.BATCH > 1 else ""
+    batch = f" (batch {config.BATCH}: offers not given before)" if config.BATCH > 1 else ""
     print(f"[INFO] Settings: {config.OFFERS_MAX_COUNT} offers to scrape{batch}, {config.SUMMARIZE_MAX_COUNT} kept for the report{listed}, "
           f"models: {config.PRESELECTION_MODEL} (preselection), {config.ANALYSIS_MODEL} (report)")
     if problem := ensure_ai_ready():   # before minutes of scraping; a logged-out CLI gets its login window

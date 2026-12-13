@@ -159,7 +159,7 @@ def _set_constants():
 
     # 4. web_scrapper.py
     OFFERS_MAX_COUNT = SETTINGS["offers_to_scrape"] # offers scraped from all websites together
-    BATCH = SETTINGS.get("batch") or 1 # 2: skip the first OFFERS_MAX_COUNT offers, take the next ones
+    BATCH = SETTINGS.get("batch") or 1 # 2+: the next offers this profile was not given (web_scrapper.fetch_jobs)
     OFFSET = (BATCH - 1) * OFFERS_MAX_COUNT # offers skipped (in the report's file name)
     SUMMARIZE_MAX_COUNT = SETTINGS["offers_in_report"]
     LIST_MAX_COUNT = SETTINGS.get("offers_in_list") or SUMMARIZE_MAX_COUNT # preselection keeps these; past the report: a list

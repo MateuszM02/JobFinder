@@ -310,7 +310,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
             <input type="number" id="set-offers-to-scrape" min="1" step="1">
           </div>
           <div>
-            <label for="set-batch">batch (1 = the first offers_to_scrape offers, 2 = the next ones, ...): <span id="batch-range"></span></label>
+            <label for="set-batch">batch (1 = the first offers_to_scrape offers, 2 and later = the next ones this profile was not given since batch 1): <span id="batch-range"></span></label>
             <input type="number" id="set-batch" min="1" step="1">
           </div>
           <div>
@@ -812,7 +812,7 @@ function renderReports() {
 
 function batchRange() {
   const n = state.settings.offers_to_scrape, b = state.settings.batch || 1;
-  return `offers ${(b - 1) * n + 1}-${b * n}`;
+  return b > 1 ? `${n} offers not given before (batch ${b})` : `the first ${n} offers`;
 }
 
 function showBatchRange() {
