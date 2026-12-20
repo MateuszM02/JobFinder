@@ -2,6 +2,9 @@
 
 All notable changes to **JobFinder** are documented here. `job-finder update` and the platform installers read this file to display what changed on upgrade.
 
+## 0.4.2
+- Updated documented Antigravity model defaults to Gemini 4 (`gemini-4-hydrogen-low` for `fast`, `gemini-4-neon-high` for `strong`) matching `IntelligentWebScraper` `v0.31.0`
+
 ## 0.4.1
 - Fixed shell tab completions (`job-finder <TAB>`) to show all commands, flags (including `--batch`), and all `config` keys across zsh, bash, and PowerShell
 - Raised `LLMError` instead of `ScraperError` when `intelligent-web-scraper scrape` fails due to an AI error so searches abort cleanly and save a temporary checkpoint

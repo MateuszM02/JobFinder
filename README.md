@@ -33,7 +33,7 @@ The AI is the one you choose when installing, with its fast and strong models:
 |---|---|---|---|
 | Claude | Claude CLI | `haiku` / `sonnet` | a Claude subscription |
 | ChatGPT | Codex CLI | `gpt-6-luna` / `gpt-6.2-sol` | a ChatGPT subscription |
-| Antigravity | Antigravity CLI (`agy`) | `gemini-helium-low` / `gemini-4-hydrogen-high` | a Google AI Pro / Antigravity login |
+| Antigravity | Antigravity CLI (`agy`) | `gemini-4-hydrogen-low` / `gemini-4-neon-high` | a Google AI Pro / Antigravity login |
 
 Every call goes through IntelligentWebScraper (`intelligent-web-scraper ask`), which keeps the choice;
 `intelligent-web-scraper provider` changes it. The AI gets no tools, because offer texts come from the web.
