@@ -1,7 +1,7 @@
 #compdef job-finder jobFinder
 
 _job_finder() {
-  local -a commands config_actions config_keys mode_values flags
+  local -a commands config_actions config_keys config_reset_keys mode_values tech_match_values flags pipeline_flags
 
   commands=(
     'help:show all commands, flags, and examples'
@@ -21,6 +21,7 @@ _job_finder() {
 
   config_keys=(
     'offers_to_scrape:offers scraped across all job boards'
+    'batch:which offers_to_scrape batch to fetch (1 = newest, 2+ = unseen)'
     'offers_in_report:max offers kept for final report'
     'offers_in_list:best offers kept in all, the rest listed without summary'
     'min_offers_for_report:minimum kept offers required to write a report'
@@ -35,17 +36,53 @@ _job_finder() {
     'search_filters.excluded_keywords:comma-separated excluded offer keywords'
     'search_filters.excluded_companies:comma-separated excluded company names'
     'criteria.stanowisko.mode:preference or mandatory'
+    'criteria.stanowisko.weight:criterion weight multiplier (0-5)'
     'criteria.technologie.mode:preference or mandatory'
+    'criteria.technologie.weight:criterion weight multiplier (0-5)'
     'criteria.technologie.match_mode:any, min, or all'
     'criteria.technologie.min_match:minimum matching skills when match_mode=min'
     'criteria.wynagrodzenie.mode:preference or mandatory'
+    'criteria.wynagrodzenie.weight:criterion weight multiplier (0-5)'
     'criteria.lokalizacja.mode:preference or mandatory'
+    'criteria.lokalizacja.weight:criterion weight multiplier (0-5)'
     'criteria.tryb_pracy.mode:preference or mandatory'
+    'criteria.tryb_pracy.weight:criterion weight multiplier (0-5)'
     'criteria.preferencje.mode:preference or mandatory'
-    'all:reset every setting (with config reset)'
+    'criteria.preferencje.weight:criterion weight multiplier (0-5)'
+    'criteria.seniority.mode:preference or mandatory'
+    'criteria.seniority.weight:criterion weight multiplier (0-5)'
+    'criteria.contract_types.mode:preference or mandatory'
+    'criteria.contract_types.weight:criterion weight multiplier (0-5)'
+    'criteria.required_keywords.mode:preference or mandatory'
+    'criteria.required_keywords.weight:criterion weight multiplier (0-5)'
+    'criteria.excluded_keywords.mode:preference or mandatory'
+    'criteria.excluded_keywords.weight:criterion weight multiplier (0-5)'
+    'criteria.excluded_companies.mode:preference or mandatory'
+    'criteria.excluded_companies.weight:criterion weight multiplier (0-5)'
+  )
+  config_reset_keys=(
+    'all:reset every setting back to defaults'
+    "${config_keys[@]}"
   )
 
   mode_values=('preference:points awarded' 'mandatory:deterministic reject before LLM')
+  tech_match_values=('any:match at least one skill' 'min:match at least min_match skills' 'all:require every listed skill')
+
+  pipeline_flags=(
+    '--cli:run CLI scraping & AI ranking pipeline'
+    '--profile:use YourData/user_profile_NAME.toml or a .toml path'
+    '--websites:comma-separated websites from websites.toml'
+    '--offers-to-scrape:offers scraped across all boards'
+    '--batch:which offers_to_scrape batch to fetch (1 = newest, 2+ = unseen)'
+    '--offers-in-report:max offers ranked in report'
+    '--offers-in-list:best offers kept in all, the rest listed without summary'
+    '--min-offers-for-report:minimum kept offers to write report'
+    '--max-pages-per-board:pages scraped per board'
+    '--preselection-model:preselection AI model'
+    '--analysis-model:final report AI model'
+    '-h:show help and exit'
+    '--help:show help and exit'
+  )
 
   flags=(
     '-h:show help and exit'
@@ -59,6 +96,7 @@ _job_finder() {
     '--profile:use YourData/user_profile_NAME.toml or a .toml path'
     '--websites:comma-separated websites from websites.toml'
     '--offers-to-scrape:offers scraped across all boards'
+    '--batch:which offers_to_scrape batch to fetch (1 = newest, 2+ = unseen)'
     '--offers-in-report:max offers ranked in report'
     '--offers-in-list:best offers kept in all, the rest listed without summary'
     '--min-offers-for-report:minimum kept offers to write report'
@@ -73,6 +111,9 @@ _job_finder() {
   if (( CURRENT == 2 )); then
     if [[ "$cur" == -* ]]; then
       _describe -t flags 'job-finder option' flags
+    elif [[ -z "$cur" ]]; then
+      _describe -t commands 'job-finder command' commands
+      _describe -t flags 'job-finder option' flags
     else
       _describe -t commands 'job-finder command' commands
     fi
@@ -81,6 +122,10 @@ _job_finder() {
 
   local cmd="${words[2]}"
   case "$cmd" in
+    help|version|doctor)
+      local -a info_flags=('-h:show help and exit' '--help:show help and exit')
+      _describe -t flags 'option' info_flags
+      ;;
     update)
       local -a update_flags
       update_flags=(
@@ -92,15 +137,29 @@ _job_finder() {
       _describe -t flags 'update option' update_flags
       ;;
     config)
-      if (( CURRENT == 3 )); then
+      if [[ "$cur" == -* ]]; then
+        local -a cfg_flags=('-h:show help and exit' '--help:show help and exit')
+        _describe -t flags 'config option' cfg_flags
+      elif (( CURRENT == 3 )); then
         _describe -t actions 'config action' config_actions
-      elif (( CURRENT == 4 )) && [[ "${words[3]}" == (get|set|reset) ]]; then
-        _describe -t keys 'config key' config_keys
-      elif (( CURRENT == 5 )) && [[ "${words[3]}" == "set" ]] && [[ "${words[4]}" == criteria.*.mode ]]; then
-        _describe -t modes 'criterion mode' mode_values
+      elif (( CURRENT == 4 )); then
+        if [[ "${words[3]}" == "reset" ]]; then
+          _describe -t keys 'config key' config_reset_keys
+        elif [[ "${words[3]}" == (get|set) ]]; then
+          _describe -t keys 'config key' config_keys
+        fi
+      elif (( CURRENT == 5 )) && [[ "${words[3]}" == "set" ]]; then
+        if [[ "${words[4]}" == criteria.*.mode ]]; then
+          _describe -t modes 'criterion mode' mode_values
+        elif [[ "${words[4]}" == "criteria.technologie.match_mode" ]]; then
+          _describe -t match_modes 'technology match_mode' tech_match_values
+        elif [[ "${words[4]}" == llm.* ]]; then
+          local -a models=('fast:provider fast tier' 'strong:provider strong tier')
+          _describe -t models 'model' models
+        fi
       fi
       ;;
-    web)
+    web|--web)
       local -a web_flags
       web_flags=('--host:bind host' '--port:bind port' '--no-browser:do not open browser' '-h:show help' '--help:show help')
       _describe -t flags 'web UI option' web_flags
@@ -110,7 +169,7 @@ _job_finder() {
         local -a models=('fast:provider fast tier' 'strong:provider strong tier')
         _describe -t models 'model' models
       else
-        _describe -t flags 'job-finder option' flags
+        _describe -t flags 'job-finder option' pipeline_flags
       fi
       ;;
   esac

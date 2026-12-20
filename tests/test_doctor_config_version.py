@@ -2,6 +2,8 @@
 import json
 from pathlib import Path
 import shutil
+import subprocess
+import sys
 
 import pytest
 
@@ -175,15 +177,45 @@ def test_config_cli_list_get_set_reset_roundtrip(isolated_env, capsys):
     assert reset_bundle["profile"]["criteria"]["lokalizacja"]["mode"] == "preference"
 
 
-def test_completions_cover_all_commands():
+def test_completions_cover_all_commands_flags_and_config_keys():
+    import cli
+    import config_cli
+
     root = config_store.project_dir() / "completions"
     zsh_txt = (root / "_job-finder").read_text(encoding="utf-8")
     bash_txt = (root / "job-finder.bash").read_text(encoding="utf-8")
     ps1_txt = (root / "job-finder-completer.ps1").read_text(encoding="utf-8")
-    for cmd in ("help", "version", "update", "doctor", "config", "web"):
-        assert cmd in zsh_txt
-        assert cmd in bash_txt
-        assert cmd in ps1_txt
+
+    expected_flags = {
+        opt
+        for action in cli.build_parser()._actions
+        for opt in action.option_strings
+    }
+    expected_items = set(cli.COMMANDS) | expected_flags | set(config_cli.all_config_keys())
+    for item in sorted(expected_items):
+        assert item in zsh_txt, f"{item} missing from zsh completion"
+        assert item in bash_txt, f"{item} missing from bash completion"
+        assert item in ps1_txt, f"{item} missing from PowerShell completion"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="bash completion check requires bash")
+def test_bash_completion_shows_both_commands_and_flags_on_bare_tab():
+    import cli
+
+    bash = shutil.which("bash")
+    assert bash
+    script = config_store.project_dir() / "completions" / "job-finder.bash"
+    probe = (
+        f'source "{script}"; '
+        'COMP_WORDS=(job-finder ""); COMP_CWORD=1; _job_finder_completions; '
+        'printf "%s\\n" "${COMPREPLY[@]}"'
+    )
+    proc = subprocess.run([bash, "-c", probe], capture_output=True, text=True, check=True)
+    replies = set(proc.stdout.splitlines())
+    for cmd in cli.COMMANDS:
+        assert cmd in replies
+    for flag in ("--cli", "--web", "--batch", "--offers-to-scrape", "--help", "--version"):
+        assert flag in replies
 
 
 def test_completion_is_found_in_a_profile_outside_documents(tmp_path, monkeypatch):
