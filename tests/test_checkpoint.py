@@ -163,3 +163,47 @@ def test_ensure_ai_ready_supports_antigravity_agy_login(monkeypatch):
 
     assert llm.ensure_ai_ready() is None
     assert runs == [["/usr/local/bin/agy", "login"]]
+
+
+def test_scraper_subprocess_llm_error_stops_immediately_and_saves_checkpoint(monkeypatch, tmp_path):
+    ckpt_dir = tmp_path / "ckpts"
+    monkeypatch.setenv("JOB_FINDER_CHECKPOINT_DIR", str(ckpt_dir))
+    monkeypatch.setattr(llm, "ensure_ai_ready", lambda: None)
+    monkeypatch.setattr(configuration, "WEBSITES", ["bulldogjob.pl"])
+    monkeypatch.setattr(web_scrapper.shutil, "which", lambda name: "/usr/local/bin/intelligent-web-scraper")
+
+    calls = []
+
+    def fake_subprocess_run(args, **kw):
+        calls.append(args)
+        if len(calls) == 1:
+            out_idx = args.index("--output") + 1
+            Path(args[out_idx]).write_text(json.dumps([
+                {"url": "https://bulldogjob.pl/offer/1", "title": "Python Dev", "company": "Acme"}
+            ]), encoding="utf-8")
+            return type("R", (), {"returncode": 0, "stderr": "Done: 1 records.\n", "stdout": ""})()
+        return type("R", (), {
+            "returncode": 1,
+            "stderr": "Asking the AI for a schema (attempt 1)…\nFailed: Antigravity CLI failed (exit code 1): Error: quota exceeded\n",
+            "stdout": "",
+        })()
+
+    monkeypatch.setattr(web_scrapper.subprocess, "run", fake_subprocess_run)
+    monkeypatch.setattr(web_scrapper, "field_columns", lambda url, kind, recs, announce=True: {"link": ["url"], "stanowisko": ["title"], "firma": ["company"]})
+
+    def fetch_via_scrape(profile):
+        return web_scrapper.fetch_website(
+            "bulldogjob.pl", 20, profile,
+            listings=lambda site, prof, fresh=False, avoid=(): (["https://bulldogjob.pl/1", "https://bulldogjob.pl/2"], False),
+        )
+
+    monkeypatch.setattr(web_scrapper, "fetch_jobs", fetch_via_scrape)
+
+    with pytest.raises(CheckpointAbort) as exc_info:
+        main.full_pipeline()
+
+    assert len(calls) == 2
+    data = json.loads(exc_info.value.checkpoint_path.read_text(encoding="utf-8"))
+    assert data["step"] == 2
+    assert "Antigravity CLI failed" in data["error"]
+    assert data["counts"]["found_offers"] == 1

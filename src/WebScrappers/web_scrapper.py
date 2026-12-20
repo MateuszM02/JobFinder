@@ -26,6 +26,22 @@ class ScraperError(RuntimeError):
     pass
 
 
+_SCRAPER_LLM_MARKERS = (
+    "antigravity cli",
+    "claude cli",
+    "codex cli",
+    "no ai chosen",
+    "ai call failed",
+    "the ai gave no answer",
+    "the ai's reply did not",
+)
+
+
+def _is_llm_failure(message: str) -> bool:
+    low = (message or "").lower()
+    return any(marker in low for marker in _SCRAPER_LLM_MARKERS)
+
+
 def web_address(url):
     """The address as a browser sends it: "city,Wrocław" -> "city,Wroc%C5%82aw" (already encoded parts stay)."""
     return quote(url, safe=":/?#[]@!$&'()*+,;=%")
@@ -67,7 +83,11 @@ def scrape(url, max_records, max_pages=None, timeout=SCRAPER_TIMEOUT, check_upda
             if line.startswith("WARNING:"):
                 print(f"[WARNING] {line.removeprefix('WARNING:').strip()}")
         if result.returncode != 0 or not output.exists():
-            raise ScraperError(f"{url}: {' | '.join(log[-3:]) or f'exit code {result.returncode}'}")
+            detail = " | ".join(log[-3:]) or f"exit code {result.returncode}"
+            msg = f"{url}: {detail}"
+            if _is_llm_failure(detail):
+                raise LLMError(msg)
+            raise ScraperError(msg)
 
         records = json.loads(output.read_text(encoding="utf-8"))
 
