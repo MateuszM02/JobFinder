@@ -70,22 +70,23 @@ def test_a_second_round_of_batches_when_the_survivors_are_too_many(claude):
     assert len(claude.batches) == 21 + 2 + 1 and claude.batches[-1] == 20
 
 
-def test_a_failed_batch_is_skipped_with_a_warning_but_all_failing_stops(monkeypatch, capsys):
+def test_any_failed_batch_stops_immediately(monkeypatch):
     calls = []
 
     def flaky(model, text):
         calls.append(text)
         if len(calls) == 2:
-            raise preselection.LLMError("Claude CLI gave no answer in 600 s")
+            raise preselection.LLMError("Antigravity CLI gave no answer in 600 s")
         return "[1, 2]", {}
+
     monkeypatch.setattr(preselection, "run_llm", flaky)
-    kept = preselection.preselect_offers(offers(450), {})          # 3 batches, the 2nd fails, then a final round
-    assert len(kept) == 2 and "batch 2/3 failed, its 200 offers are skipped" in capsys.readouterr().out
+    with pytest.raises(preselection.LLMError, match="no answer"):
+        preselection.preselect_offers(offers(450), {})          # 3 batches, batch failure aborts immediately
 
     def down(model, text):
-        raise preselection.LLMError("Claude CLI failed (exit code 1): not logged in")
+        raise preselection.LLMError("Antigravity CLI failed (exit code 1): not logged in")
     monkeypatch.setattr(preselection, "run_llm", down)
-    with pytest.raises(preselection.LLMError, match="all 3 batches failed"):
+    with pytest.raises(preselection.LLMError, match="not logged in"):
         preselection.preselect_offers(offers(450), {})
 
 

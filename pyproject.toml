@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "job-finder"
-version = "0.3.0"
-description = "Finds the job offers that fit your profile: scrapes job boards, then an AI (Claude, ChatGPT or Gemini) preselects and ranks them."
+version = "0.4.0"
+description = "Finds the job offers that fit your profile: scrapes job boards, then an AI (Claude, ChatGPT or Antigravity) preselects and ranks them."
 requires-python = ">=3.11"          # tomllib reads YourData/*.toml
 dependencies = []
 # Nothing beyond the standard library. JobFinder runs two commands that install.ps1 / install.sh set up:

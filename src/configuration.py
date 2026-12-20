@@ -190,7 +190,7 @@ LINKS_TIMEOUT = 2 * 60 # seconds for reading one page's links
 PRESELECTION_BATCH = 200 # offers per AI call; each batch gives its best LIST_MAX_COUNT
 PRESELECTION_WORKERS = 4 # batches sent at the same time
 
-# Every LLM call goes through `intelligent-web-scraper ask`, to the AI chosen when installing (Claude, ChatGPT or Gemini)
+# Every LLM call goes through `intelligent-web-scraper ask`, to the AI chosen when installing (Claude, ChatGPT or Antigravity)
 LLM_TIMEOUT = 10 * 60 # seconds for one call
 
 # 3. ------------------- file_management.py ------------------------------

@@ -17,6 +17,7 @@ DATA_ROOT = Path(tempfile.mkdtemp(prefix="job-finder-tests-"))
 shutil.copytree(PROJECT / "YourData.example", DATA_ROOT / "YourData")
 os.environ["JOB_FINDER_DATA_ROOT"] = str(DATA_ROOT)   # before configuration.py is imported anywhere
 os.environ.setdefault("JOB_FINDER_STATE_DIR", str(DATA_ROOT / ".state"))
+os.environ.setdefault("JOB_FINDER_CHECKPOINT_DIR", str(DATA_ROOT / ".checkpoints"))
 
 import configuration  # noqa: E402
 

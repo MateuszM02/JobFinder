@@ -144,7 +144,7 @@ def run_doctor(repo_root: Path = PROJECT_DIR) -> int:
             browser_line = next((ln for ln in lines if "Browser tier:" in ln), "")
             if ai_line:   # its doctor exits 0 with "[warn] AI: ... is not logged in": judge the line, not the exit code
                 if ai_line.lower().startswith("[ok]"):
-                    report("OK", "ai", ai_line)
+                    report("OK", "ai", ai_line.split("]", 1)[-1].strip())
                 else:
                     report("FAIL", "ai", ai_line.split("]", 1)[-1].strip() if "]" in ai_line else ai_line)
             elif doc_ok:

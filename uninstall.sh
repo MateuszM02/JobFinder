@@ -3,12 +3,14 @@
 #
 #   sh JobFinder/uninstall.sh
 #
-# Always removes the job-finder command. Asks first (Enter = yes) before deleting your reports
-# (FoundJobs/), and before removing IntelligentWebScraper: then its own uninstaller runs (it asks
-# about your scrape history and AI choice, the Claude and Codex CLIs, Git and uv) and dependencies/IntelligentWebScrapper is deleted.
+# Always removes the job-finder / jobFinder commands and environment, and runs IntelligentWebScraper's
+# uninstaller (or asks first in interactive mode) to remove all installed dependencies (`uv`, CLIs,
+# Chromium, `dependencies/IntelligentWebScrapper`).
+#
+# NEVER deletes created user files (`FoundJobs/` job findings or `YourData/` profiles and settings).
 #
 # Environment variables:
-#   JOB_FINDER_AUTO_UNINSTALL=1   answer yes to every question, IntelligentWebScraper's included (remove everything)
+#   JOB_FINDER_AUTO_UNINSTALL=1   answer yes to every dependency prompt automatically (never deletes user files)
 set -u
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -39,6 +41,8 @@ remove_environment() {
     echo "Removing the job-finder command..."
     uv tool uninstall job-finder || true
   fi
+  bin_dir="${XDG_BIN_HOME:-$HOME/.local/bin}"
+  delete "$bin_dir/job-finder" "$bin_dir/jobFinder"
   zsh_site_link="${XDG_DATA_HOME:-$HOME/.local/share}/zsh/site-functions/_job-finder"
   bash_comp_link="${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion/completions/job-finder"
   delete "$zsh_site_link" "$bash_comp_link"
@@ -56,31 +60,29 @@ remove_environment() {
   find "$here/src" -type d -name __pycache__ 2>/dev/null | while IFS= read -r cache; do delete "$cache"; done
 }
 
-remove_reports() {
-  reports="$here/FoundJobs"
-  [ -e "$reports" ] || return 0
-  if confirm "Delete your JobFinder reports ($reports)?"; then delete "$reports"; else echo "Kept: $reports"; fi
-}
-
 remove_scraper() {
-  if [ ! -f "$scraper_dir/uninstall.sh" ]; then
-    echo "IntelligentWebScraper: not installed by install.sh (no $scraper_dir), so it is left as it is."
-    return 0
-  fi
-  if ! confirm "Remove IntelligentWebScraper too? Other programs, or you, may use it on its own."; then
-    echo "Kept IntelligentWebScraper ($scraper_dir)."; return 0
-  fi
-  if [ "${JOB_FINDER_AUTO_UNINSTALL:-0}" = "1" ]; then
-    INTELLIGENT_WEB_SCRAPER_AUTO_UNINSTALL=1 sh "$scraper_dir/uninstall.sh"
+  if [ -f "$scraper_dir/uninstall.sh" ]; then
+    if confirm "Remove IntelligentWebScraper and all installed dependencies (Chromium, CLIs, uv)?"; then
+      if [ "${JOB_FINDER_AUTO_UNINSTALL:-0}" = "1" ]; then
+        INTELLIGENT_WEB_SCRAPER_AUTO_UNINSTALL=1 sh "$scraper_dir/uninstall.sh"
+      else
+        sh "$scraper_dir/uninstall.sh"
+      fi || echo "IntelligentWebScraper's uninstaller reported a problem (see above)." >&2
+      delete "$scraper_dir"
+    else
+      echo "Kept IntelligentWebScraper ($scraper_dir)."
+    fi
   else
-    sh "$scraper_dir/uninstall.sh"
-  fi || echo "IntelligentWebScraper's uninstaller reported a problem (see above)." >&2
-  delete "$scraper_dir"
+    if command -v uv >/dev/null 2>&1 && confirm "Remove standalone intelligent-web-scraper tool?"; then
+      uv tool uninstall intelligent-web-scraper || true
+    fi
+    delete "$scraper_dir"
+  fi
 }
 
 echo "Uninstalling JobFinder..."
 remove_environment
-remove_reports
 remove_scraper
 echo
-echo "Done. You can delete this folder ($here) now; your profile and settings in YourData/ (and FoundJobs/, if kept) go with it."
+echo "Kept your job findings ($here/FoundJobs) and profile/settings ($here/YourData)."
+echo "Done. You can delete this folder ($here) whenever you no longer need those files."

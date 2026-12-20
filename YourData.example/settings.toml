@@ -24,9 +24,9 @@ min_offers_for_report = 5
 max_pages_per_board = 20
 
 [llm]
-# Models of the AI you chose when installing (Claude, ChatGPT or Gemini; change it with
+# Models of the AI you chose when installing (Claude, ChatGPT or Antigravity; change it with
 # `intelligent-web-scraper provider`). "fast" and "strong" follow that choice:
-#   Claude: haiku / sonnet   ChatGPT: gpt-6-luna / gpt-6.2-sol   Gemini: gemini-flash-latest / gemini-pro-latest
+#   Claude: haiku / sonnet   ChatGPT: gpt-6-luna / gpt-6.2-sol   Antigravity: gemini-helium-low / gemini-4-hydrogen-high
 # A model name of that AI works too, e.g. "opus".
 preselection_model = "fast"    # reads every scraped offer (and learns a new website's columns), so a fast and cheap one
 analysis_model = "strong"      # writes the report on the kept offers

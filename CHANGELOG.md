@@ -2,6 +2,11 @@
 
 All notable changes to **JobFinder** are documented here. `job-finder update` and the platform installers read this file to display what changed on upgrade.
 
+## 0.4.0
+- Switch Google provider from free-tier Gemini API keys to Antigravity (`agy` CLI) so searches draw from your Google AI Pro / Antigravity quota pool (`claude`, `chatgpt`, `antigravity` only)
+- Stop immediately on any `LLMError` and atomically save a temporary JSON search checkpoint (`step`, error message, found/filtered/preselected/described offers, AI usage) instead of crashing or continuing with skipped batches
+- Update `uninstall.sh` / `uninstall.ps1` to remove all installed dependencies (`uv`, `job-finder`, `IntelligentWebScraper`, CLIs, Chromium) while always keeping created files (`FoundJobs/` and `YourData/`) intact
+
 ## 0.3.0
 - `backup321`-style `job-finder help` command (with `-h` / `--help` alignment)
 - `job-finder update [--dry-run] [--force]` to check and update JobFinder and `dependencies/IntelligentWebScrapper` from git

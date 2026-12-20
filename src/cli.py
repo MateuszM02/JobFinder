@@ -311,12 +311,18 @@ def main(argv=None):
         print("[INFO] For this run: " + ", ".join(chosen))
 
     import main as job_finder  # noqa: PLC0415 - after the overrides, so every step sees them
+    from checkpoint import CheckpointAbort  # noqa: PLC0415
 
+    job_finder.CURRENT.update(step=0, text="")
     try:
         job_finder.full_pipeline()
     except KeyboardInterrupt:
         print("\nStopped.", file=sys.stderr)
         return 130
+    except CheckpointAbort as e:
+        print(f"Saved search checkpoint ({e.checkpoint_path.name}): {e.checkpoint_path}")
+        print(f"\n[STOPPED] Search ended{_in_step(job_finder)}: {e}", file=sys.stderr)
+        return 1
     except RuntimeError as e:             # the scraper or the AI failed: say what, not where
         print(f"\njob-finder: error{_in_step(job_finder)}: {e}", file=sys.stderr)
         return 1

@@ -1,7 +1,7 @@
 """Scraping with IntelligentWebScraper (the intelligent-web-scraper command): the listing pages of every
 website in YourData/websites.toml, then the kept offers' own pages. No code per website: its listing
 pages (listing_finder.py) and which column holds what (schema_cache.py) are learned once and kept."""
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from itertools import chain, zip_longest
 import json
 import os
@@ -10,11 +10,14 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 from urllib.parse import quote, unquote, urlsplit
 
+from checkpoint import active_checkpoint
 import configuration as config
 from configuration import DESCRIPTION_TIMEOUT, DESCRIPTION_WORKERS, SCRAPER_COMMAND, SCRAPER_TIMEOUT
 from listing_finder import ListingError, forget_listings, listings_for
+from llm import LLMError
 from schema_cache import all_values, field_columns, first_values
 from timing import Stopwatch
 
@@ -139,14 +142,19 @@ def scrape_listings(site, urls, max_records):
     """(offers, listing pages that gave none): max_records shared evenly by the listing pages, in order, what a
     page lacks going to the next ones, so a broad first page can't take the whole share. Same link: kept once."""
     offers, failed, seen = [], [], set()
+    ckpt = active_checkpoint()
     for n, url in enumerate(urls):
         if len(offers) >= max_records:
             break
         try:
             found = scrape_offers(url, -(-(max_records - len(offers)) // (len(urls) - n)))
+        except LLMError:
+            raise
         except Exception as e:
             print(f"[WARNING] {site}: {url} could not be scraped: {e}")
             found = []
+        if ckpt and found:
+            ckpt.record_found_offers(found)
         for offer in found:
             if not (key := _norm_url(offer.get("link"))) or key not in seen:   # no link: can't tell, keep it
                 seen.add(key)
@@ -160,16 +168,21 @@ def fetch_website(site, max_records, profile, listings=listings_for):
     """Up to max_records offers from one website of websites.toml: its listing pages (found once for
     your profile and kept), sharing max_records."""
     print(f"[INFO] {site}: searching for up to {max_records} offers...")
+    ckpt = active_checkpoint()
     try:
         urls, cached = listings(site, profile)
     except ListingError as e:
         print(f"[WARNING] {e}")
         return []
+    if ckpt and urls:
+        ckpt.record_listings(site, urls)
     offers, failed = scrape_listings(site, urls, max_records)
     if not offers and cached:
         print(f"[WARNING] {site}: its known listing pages gave no offers: looking for them again")
         try:
             urls, _ = listings(site, profile, fresh=True, avoid=failed)
+            if ckpt and urls:
+                ckpt.record_listings(site, urls)
             offers, _ = scrape_listings(site, urls, max_records)
         except ListingError as e:
             print(f"[WARNING] {e}")
@@ -232,12 +245,18 @@ def record_about(records, offer):
     return (same_page or named or [None])[0]
 
 
-def fetch_description(offer):
+def fetch_description(offer, stop_event=None):
     offer["opis"] = ""
+    if stop_event is not None and stop_event.is_set():
+        return offer
     try:
         records = scrape(offer["link"], 5, timeout=DESCRIPTION_TIMEOUT, check_updates=False, quick=True)
+    except LLMError:
+        raise
     except Exception as e:
         print(f"[WARNING] No description for {offer['link']}: {e}")
+        return offer
+    if stop_event is not None and stop_event.is_set():
         return offer
     record = record_about(records, offer)
     if record is None:
@@ -255,8 +274,30 @@ def fetch_description(offer):
 def add_descriptions(offers):
     print(f"[INFO] Reading the full descriptions of {len(offers)} offers from their own pages ({DESCRIPTION_WORKERS} at a time)...")
     watch = Stopwatch(quick=True)
+    ckpt = active_checkpoint()
+    if ckpt:
+        ckpt.set_described_offers(offers)
+    stop_event = threading.Event()
+    results = {}
     with ThreadPoolExecutor(max_workers=DESCRIPTION_WORKERS) as pool:
-        offers = list(pool.map(fetch_description, offers))
+        future_to_idx = {
+            pool.submit(fetch_description, offer, stop_event): idx
+            for idx, offer in enumerate(offers)
+        }
+        try:
+            for future in as_completed(future_to_idx):
+                idx = future_to_idx[future]
+                results[idx] = future.result()
+                if ckpt:
+                    ckpt.set_described_offers([results.get(i, offers[i]) for i in range(len(offers))])
+        except LLMError:
+            stop_event.set()
+            for pending in future_to_idx:
+                pending.cancel()
+            raise
+    offers = [results[i] for i in range(len(offers))]
+    if ckpt:
+        ckpt.set_described_offers(offers)
     found = sum(1 for offer in offers if offer["opis"])
     print(f"[INFO] Descriptions found for {found}/{len(offers)} offers in {watch}")
     return offers

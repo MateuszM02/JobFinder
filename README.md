@@ -33,7 +33,7 @@ The AI is the one you choose when installing, with its fast and strong models:
 |---|---|---|---|
 | Claude | Claude CLI | `haiku` / `sonnet` | a Claude subscription |
 | ChatGPT | Codex CLI | `gpt-6-luna` / `gpt-6.2-sol` | a ChatGPT subscription |
-| Gemini | Gemini API | `gemini-flash-latest` / `gemini-pro-latest` | a free key from [AI Studio](https://aistudio.google.com/apikey) |
+| Antigravity | Antigravity CLI (`agy`) | `gemini-helium-low` / `gemini-4-hydrogen-high` | a Google AI Pro / Antigravity login |
 
 Every call goes through IntelligentWebScraper (`intelligent-web-scraper ask`), which keeps the choice;
 `intelligent-web-scraper provider` changes it. The AI gets no tools, because offer texts come from the web.
@@ -42,7 +42,7 @@ Every call goes through IntelligentWebScraper (`intelligent-web-scraper ask`), w
 
 Git is needed first. The installer downloads IntelligentWebScraper into `dependencies/`, runs its
 installer (uv, Python 3.12, Chromium; then it asks which AI to use and offers to install and log in to
-its CLI, or asks for the Gemini key: JobFinder cannot work without an AI), then installs the `job-finder` command. On the first install it
+its CLI: JobFinder cannot work without an AI), then installs the `job-finder` command. On the first install it
 also creates your `YourData/` folder from `YourData.example/`.
 
 **Windows** (PowerShell):
@@ -331,6 +331,6 @@ powershell -ExecutionPolicy Bypass -File JobFinder\uninstall.ps1
 sh JobFinder/uninstall.sh
 ```
 
-It always removes the `job-finder` command. It asks first (Enter = yes) before deleting `FoundJobs/` and before
-removing IntelligentWebScraper (whose own uninstaller then asks about its parts: scrape history,
-AI choice, Claude CLI, Codex CLI, Git, uv). `JOB_FINDER_AUTO_UNINSTALL=1` answers yes to everything.
+It always removes the `job-finder` / `jobFinder` commands and uninstalls all dependencies
+(`IntelligentWebScraper`, CLIs, Chromium, `uv`) while **never** deleting created files (`FoundJobs/`
+and `YourData/` are always kept). `JOB_FINDER_AUTO_UNINSTALL=1` answers yes to all dependency prompts automatically.

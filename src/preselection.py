@@ -1,6 +1,8 @@
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
+import threading
 
+from checkpoint import active_checkpoint
 from cost_optimizer import compact_json, compact_offer_for_preselection, deduplicate_offers
 from criteria_engine import describe_criteria_for_llm, filter_offers
 from llm import LLMError, describe_usage, extract_json, run_llm
@@ -59,20 +61,39 @@ def preselect(offers, profile, round_number=1):
     batches = [offers[i:i + PRESELECTION_BATCH] for i in range(0, len(offers), PRESELECTION_BATCH)]
     print(f"[INFO] Preselection round {round_number}: {len(offers)} offers in {len(batches)} batches of up to "
           f"{PRESELECTION_BATCH}, each keeps its best {LIST_MAX_COUNT} ({PRESELECTION_WORKERS} batches at a time)...")
-    def pick_or_skip(numbered):
-        """A failed batch costs only its offers: warn and go on, unless every batch fails (below)."""
-        label = f"round {round_number}, batch {numbered[0]}/{len(batches)}"
-        try:
-            return pick(numbered[1], profile, label)
-        except LLMError as e:
-            print(f"[WARNING] Preselection {label} failed, its {len(numbered[1])} offers are skipped: {e}")
-            return None
+    stop_event = threading.Event()
+    ckpt = active_checkpoint()
 
+    def pick_batch(batch_index, batch_offers):
+        if stop_event.is_set():
+            return []
+        label = f"round {round_number}, batch {batch_index}/{len(batches)}"
+        try:
+            kept = pick(batch_offers, profile, label)
+        except LLMError:
+            stop_event.set()
+            raise
+        if ckpt:
+            ckpt.add_preselected_offers(kept)
+        return kept
+
+    results_by_idx = {}
     with ThreadPoolExecutor(max_workers=PRESELECTION_WORKERS) as pool:
-        results = list(pool.map(pick_or_skip, enumerate(batches, 1)))
-    if all(result is None for result in results):
-        raise LLMError(f"preselection round {round_number}: all {len(batches)} batches failed (see the warnings above)")
-    survivors = [offer for result in results if result for offer in result]
+        future_to_idx = {
+            pool.submit(pick_batch, idx, batch): idx
+            for idx, batch in enumerate(batches, 1)
+        }
+        try:
+            for future in as_completed(future_to_idx):
+                idx = future_to_idx[future]
+                results_by_idx[idx] = future.result()
+        except LLMError:
+            stop_event.set()
+            for pending in future_to_idx:
+                pending.cancel()
+            raise
+
+    survivors = [offer for idx in range(1, len(batches) + 1) for offer in results_by_idx[idx]]
     print(f"[INFO] Preselection round {round_number} done: {len(survivors)} offers go on to the next round")
     return preselect(survivors, profile, round_number + 1)
 
@@ -80,7 +101,10 @@ def preselect(offers, profile, round_number=1):
 def preselect_offers(offers, profile):
     """Reject mandatory-failing offers algorithmically, collapse the same job listed twice, then preselect with AI."""
     watch = Stopwatch()
+    ckpt = active_checkpoint()
     report = filter_offers(offers, profile)
+    if ckpt:
+        ckpt.set_filtered_offers(report.kept)
     if report.rejected:
         breakdown = ", ".join(f"{k}: {v}" for k, v in sorted(report.rejection_counts.items()))
         print(f"[INFO] Algorithmic pre-filter: kept {len(report.kept)}/{len(offers)} offers "
@@ -93,5 +117,7 @@ def preselect_offers(offers, profile):
         return []
     print(f"[INFO] Preselecting the {LIST_MAX_COUNT} offers closest to your profile with the AI ({PRESELECTION_MODEL})...")
     picked = preselect(deduped, profile)
+    if ckpt:
+        ckpt.set_preselected_offers(picked)
     print(f"[INFO] Preselection kept {len(picked)}/{len(offers)} offers in {watch}")
     return picked

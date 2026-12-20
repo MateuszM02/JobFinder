@@ -23,7 +23,7 @@ class LLMError(RuntimeError):
 
 
 def run_llm(model, stdin_text, timeout=LLM_TIMEOUT):
-    """One call to the AI chosen when installing (Claude, ChatGPT or Gemini) -> (reply text, usage dict).
+    """One call to the AI chosen when installing (Claude, ChatGPT or Antigravity) -> (reply text, usage dict).
 
     It goes through `intelligent-web-scraper ask`, which keeps that choice (`intelligent-web-scraper provider`
     changes it). model: "fast", "strong" or a model name of that AI. Offers are scraped from the web, so
@@ -47,7 +47,7 @@ def run_llm(model, stdin_text, timeout=LLM_TIMEOUT):
     if result.returncode != 0 or not isinstance(reply, dict) or "text" not in reply:
         detail = (result.stderr or result.stdout or "").strip()[-500:]
         if any(word in detail.lower() for word in ("authenticate", "not logged in", "oauth", "api key")):
-            detail += " -> log in to the AI's CLI again in a terminal (Claude: claude auth login), then search again"
+            detail += " -> log in to the AI's CLI again in a terminal (Claude: claude auth login, ChatGPT: codex login, Antigravity: agy login), then search again"
         raise LLMError(f"AI call failed (exit code {result.returncode}): {detail}")
 
     usage = reply.get("usage", {})
@@ -58,7 +58,7 @@ def run_llm(model, stdin_text, timeout=LLM_TIMEOUT):
 
 
 def ai_problem(timeout=45):
-    """None when the chosen AI is ready (its CLI logged in, or its key set), else what to do, e.g. "Claude:
+    """None when the chosen AI is ready (its CLI logged in), else what to do, e.g. "Claude:
     Claude CLI is not logged in. Run: claude auth login". Asks `intelligent-web-scraper doctor` (no AI call)."""
     command = shutil.which(SCRAPER_COMMAND)
     if not command:
@@ -74,7 +74,7 @@ def ai_problem(timeout=45):
     return line.split("AI:", 1)[1].strip() if line else f"'{SCRAPER_COMMAND} doctor' did not report the AI"
 
 
-LOGIN_COMMANDS = ("claude auth login", "codex login")   # the AIs' own login commands, as the scraper names them
+LOGIN_COMMANDS = ("claude auth login", "codex login", "agy login")   # the AIs' own login commands, as the scraper names them
 LOGIN_TIMEOUT = 10 * 60   # seconds to sign in
 
 
