@@ -185,6 +185,9 @@ def validate_settings(settings: dict) -> list[str]:
         if minimum > report:
             found.append(f"min_offers_for_report ({minimum}) can't be more than offers_in_report ({report})")
         found += list_problems(settings)
+    cache_dir = settings.get("offer_cache_dir")
+    if cache_dir is not None and (not isinstance(cache_dir, str) or "\x00" in cache_dir):
+        found.append(f"offer_cache_dir must be a folder path string (got {cache_dir!r})")
     return found
 
 
@@ -235,6 +238,7 @@ def validate_profile(profile: dict) -> list[str]:
 
 def serialize_settings_toml(settings: dict) -> str:
     llm = settings.get("llm") or {}
+    cache_dir = str(settings.get("offer_cache_dir") or "").strip()
     lines = [
         "# JobFinder search settings (editable via CLI, TOML, or `job-finder --web`).",
         f"offers_to_scrape = {int(settings['offers_to_scrape'])}",
@@ -243,6 +247,7 @@ def serialize_settings_toml(settings: dict) -> str:
         *([f"offers_in_list = {int(settings['offers_in_list'])}"] if settings.get("offers_in_list") else []),
         f"min_offers_for_report = {int(settings['min_offers_for_report'])}",
         f"max_pages_per_board = {int(settings['max_pages_per_board'])}",
+        *([f"offer_cache_dir = {_toml_str(cache_dir)}"] if cache_dir else []),
         "",
         "[llm]",
         f"preselection_model = {_toml_str(llm['preselection_model'].strip())}",

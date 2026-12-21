@@ -5,6 +5,7 @@ import threading
 from checkpoint import active_checkpoint
 from cost_optimizer import compact_json, compact_offer_for_preselection, deduplicate_offers
 from criteria_engine import describe_criteria_for_llm, filter_offers
+from evaluated_cache import CACHE_TTL_DAYS, filter_cached_offers
 from llm import LLMError, describe_usage, extract_json, run_llm
 from configuration import PRESELECTION_BATCH, PRESELECTION_MODEL, PRESELECTION_WORKERS, LIST_MAX_COUNT
 from timing import Stopwatch
@@ -99,17 +100,22 @@ def preselect(offers, profile, round_number=1):
 
 
 def preselect_offers(offers, profile):
-    """Reject mandatory-failing offers algorithmically, collapse the same job listed twice, then preselect with AI."""
+    """Reject mandatory-failing offers algorithmically, drop cached offers, dedup, then preselect with AI."""
     watch = Stopwatch()
     ckpt = active_checkpoint()
     report = filter_offers(offers, profile)
-    if ckpt:
-        ckpt.set_filtered_offers(report.kept)
     if report.rejected:
         breakdown = ", ".join(f"{k}: {v}" for k, v in sorted(report.rejection_counts.items()))
         print(f"[INFO] Algorithmic pre-filter: kept {len(report.kept)}/{len(offers)} offers "
               f"(rejected {len(report.rejected)} before LLM: {breakdown})")
-    deduped, dedup_dropped = deduplicate_offers(report.kept)
+    uncached, skipped_cached, expired_removed, _ = filter_cached_offers(report.kept, profile)
+    if ckpt:
+        ckpt.set_filtered_offers(uncached)
+    if expired_removed:
+        print(f"[INFO] Evaluated cache: removed {expired_removed} expired offer(s) older than {CACHE_TTL_DAYS} days")
+    if skipped_cached:
+        print(f"[INFO] Evaluated cache: skipped {skipped_cached}/{len(report.kept)} offer(s) already evaluated in the last {CACHE_TTL_DAYS} days")
+    deduped, dedup_dropped = deduplicate_offers(uncached)
     if dedup_dropped:
         print(f"[INFO] Dedup: dropped {dedup_dropped} offer(s) listed twice (other city or job board) before LLM")
     if not deduped:

@@ -23,6 +23,7 @@ def step(number, text):
 
 def full_pipeline():
     from analyzer import analyze_offers  # noqa: PLC0415
+    from evaluated_cache import CACHE_TTL_DAYS, cache_db_path, record_evaluated_offers  # noqa: PLC0415
     from llm import LLMError, describe_totals, ensure_ai_ready, reset_totals  # noqa: PLC0415
     from file_management import load_user_profile, save_list, save_output  # noqa: PLC0415
     from preselection import preselect_offers  # noqa: PLC0415
@@ -100,6 +101,9 @@ def full_pipeline():
                     print(f"[WARNING] Report check: {problem}")
                 print(f"[INFO] Report check: {len(report.get('raport') or [])} offers in the report, "
                       + (f"{len(problems)} problem(s) above" if problems else "everything matches the scraped offers"))
+                saved_cache = record_evaluated_offers(filtered_offers, user_profile)
+                if saved_cache:
+                    print(f"[INFO] Evaluated cache: saved {saved_cache} offer(s) to {cache_db_path()} (kept {CACHE_TTL_DAYS} days)")
 
             # 6. Zapisz
             step(6, "Saving the report")

@@ -213,6 +213,17 @@ def run_doctor(repo_root: Path = PROJECT_DIR) -> int:
         except (OSError, json.JSONDecodeError) as exc:
             report("FAIL", "cache", f"corrupt schema_cache.json: {exc}")
 
+    from evaluated_cache import CACHE_TTL_DAYS, cache_stats  # noqa: PLC0415
+
+    configured_cache = (settings_data.get("offer_cache_dir") or "") if ok and isinstance(settings_data, dict) else ""
+    oc = cache_stats(configured_dir=configured_cache)
+    if oc["error"]:
+        report("FAIL", "offer_cache", f"{oc['path']} is unreadable: {oc['error']}")
+    elif oc["exists"]:
+        report("OK", "offer_cache", f"{oc['path']} ({oc['source']}, {oc['active']} active <= {CACHE_TTL_DAYS}d)")
+    else:
+        report("OK", "offer_cache", f"{oc['path']} ({oc['source']}, created after first strong analysis)")
+
     reports_dir = config_store.offers_dir()
     if not reports_dir.exists():
         report("OK", "reports", f"{reports_dir} not created yet (created on first run)")

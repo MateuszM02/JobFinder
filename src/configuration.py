@@ -66,6 +66,9 @@ def problems(settings):
         if minimum > report:
             found.append(f"min_offers_for_report ({minimum}) can't be more than offers_in_report ({report}): no report would ever be written")
         found += list_problems(settings)
+    cache_dir = settings.get("offer_cache_dir")
+    if cache_dir is not None and (not isinstance(cache_dir, str) or "\x00" in cache_dir):
+        found.append(f"offer_cache_dir must be a folder path in quotes (got {cache_dir!r})")
     return found
 
 

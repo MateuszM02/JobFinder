@@ -26,6 +26,7 @@ _job_finder() {
     'offers_in_list:best offers kept in all, the rest listed without summary'
     'min_offers_for_report:minimum kept offers required to write a report'
     'max_pages_per_board:max listing pages scraped per board'
+    'offer_cache_dir:folder for 60-day strong-model evaluated offers DB (empty = auto)'
     'llm.preselection_model:fast model for preselection & schema matching'
     'llm.analysis_model:strong model for final report writing'
     'websites:comma-separated job board domains'

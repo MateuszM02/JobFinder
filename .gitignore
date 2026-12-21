@@ -11,6 +11,9 @@ YourData/
 # Reports written by JobFinder
 FoundJobs/
 
+# Local or custom SQLite evaluated-offer cache files (never committed)
+*evaluated_offers.db*
+
 # Caches of tools (ruff: linter) and uv's lock file (JobFinder has no dependencies to lock)
 .ruff_cache/
 uv.lock

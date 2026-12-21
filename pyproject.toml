@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "job-finder"
-version = "0.4.2"
+version = "0.5.0"
 description = "Finds the job offers that fit your profile: scrapes job boards, then an AI (Claude, ChatGPT or Antigravity) preselects and ranks them."
 requires-python = ">=3.11"          # tomllib reads YourData/*.toml
 dependencies = []

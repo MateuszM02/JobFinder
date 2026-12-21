@@ -14,7 +14,7 @@ $script:JobFinderFlags = @(
 $script:JobFinderConfigActions = @('list', 'get', 'set', 'reset')
 $script:JobFinderConfigKeys = @(
     'offers_to_scrape', 'batch', 'offers_in_report', 'offers_in_list', 'min_offers_for_report', 'max_pages_per_board',
-    'llm.preselection_model', 'llm.analysis_model', 'websites',
+    'offer_cache_dir', 'llm.preselection_model', 'llm.analysis_model', 'websites',
     'search_filters.min_salary_pln', 'search_filters.seniority', 'search_filters.contract_types',
     'search_filters.required_keywords', 'search_filters.excluded_keywords', 'search_filters.excluded_companies',
     'criteria.stanowisko.mode', 'criteria.stanowisko.weight',

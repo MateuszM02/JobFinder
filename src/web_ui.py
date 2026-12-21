@@ -337,6 +337,11 @@ HTML_PAGE = r"""<!DOCTYPE html>
             <label for="set-analysis-model">llm.analysis_model ("fast", "strong", or model name)</label>
             <input type="text" id="set-analysis-model">
           </div>
+          <div>
+            <label for="set-offer-cache-dir">offer_cache_dir (60-day cache of strong-model evaluated offers; empty = backup321 common/job-finder/ if present, else YourData/)</label>
+            <input type="text" id="set-offer-cache-dir" placeholder="auto (backup321 common/job-finder/ or YourData/)">
+            <div id="offer-cache-hint" style="font-size:0.78rem; color:var(--muted); margin-top:4px;"></div>
+          </div>
         </div>
       </div>
 
@@ -748,6 +753,11 @@ function renderSettingsAndWebsites() {
   document.getElementById("set-max-pages").value = state.settings.max_pages_per_board;
   document.getElementById("set-preselection-model").value = state.settings.llm.preselection_model;
   document.getElementById("set-analysis-model").value = state.settings.llm.analysis_model;
+  document.getElementById("set-offer-cache-dir").value = state.settings.offer_cache_dir || "";
+  const ci = state.offerCacheInfo;
+  document.getElementById("offer-cache-hint").textContent = ci
+    ? `Active DB (${ci.source}): ${ci.path} (${ci.active} active <= 60d)`
+    : "";
 
   const list = document.getElementById("websites-list");
   list.innerHTML = state.websites.map((site, i) => `
@@ -831,6 +841,8 @@ function syncSettingsFromInputs() {
   state.settings.max_pages_per_board = parseInt(document.getElementById("set-max-pages").value, 10);
   state.settings.llm.preselection_model = document.getElementById("set-preselection-model").value.trim();
   state.settings.llm.analysis_model = document.getElementById("set-analysis-model").value.trim();
+  const cacheDir = document.getElementById("set-offer-cache-dir").value.trim();
+  if (cacheDir) state.settings.offer_cache_dir = cacheDir; else delete state.settings.offer_cache_dir;
 }
 
 function profileLabel(name) {
@@ -857,6 +869,7 @@ async function loadConfig() {
   }
   const data = await res.json();
   state.settings = data.settings;
+  state.offerCacheInfo = data.offer_cache_info || null;
   state.websites = data.websites;
   state.profile = data.profile;
   state.presets = data.presets || {};
@@ -892,7 +905,9 @@ async function saveConfig() {
     return false;
   }
   setDirty(false);
+  state.offerCacheInfo = data.config.offer_cache_info || null;
   renderProfile(data.config);
+  renderSettingsAndWebsites();
   showBanner(`Saved cleanly to YourData/settings.toml, websites.toml, and ${data.config.profile_file}!`, "ok");
   await runSimulation();
   return true;
@@ -973,7 +988,7 @@ document.querySelectorAll(".tab").forEach(tab => {
   });
 });
 
-["set-offers-to-scrape","set-batch","set-offers-in-report","set-offers-in-list","set-min-offers","set-max-pages","set-preselection-model","set-analysis-model"].forEach(id => {
+["set-offers-to-scrape","set-batch","set-offers-in-report","set-offers-in-list","set-min-offers","set-max-pages","set-preselection-model","set-analysis-model","set-offer-cache-dir"].forEach(id => {
   document.getElementById(id).addEventListener("input", () => { syncSettingsFromInputs(); setDirty(true); });
 });
 
@@ -1198,7 +1213,11 @@ def dispatch_request(method: str, raw_path: str, body: bytes = b"") -> tuple[int
         if path == "/api/config":
             profile_name = (parse_qs(urlsplit(raw_path).query).get("profile") or [""])[0]
             try:
-                return _json_response(HTTPStatus.OK, config_store.load_all_config(profile_name))
+                payload = config_store.load_all_config(profile_name)
+                from evaluated_cache import cache_stats  # noqa: PLC0415
+
+                payload["offer_cache_info"] = cache_stats(configured_dir=payload["settings"].get("offer_cache_dir") or "")
+                return _json_response(HTTPStatus.OK, payload)
             except FileNotFoundError as e:
                 return _json_response(HTTPStatus.NOT_FOUND, {"error": str(e)})
             except Exception as e:
@@ -1224,6 +1243,9 @@ def dispatch_request(method: str, raw_path: str, body: bytes = b"") -> tuple[int
                 return _json_response(HTTPStatus.BAD_REQUEST, {"errors": errors})
             _reload_configuration_module()
             config = config_store.load_all_config(payload.get("profile_name") or "")
+            from evaluated_cache import cache_stats  # noqa: PLC0415
+
+            config["offer_cache_info"] = cache_stats(configured_dir=config["settings"].get("offer_cache_dir") or "")
             return _json_response(HTTPStatus.OK, {"ok": True, "config": config})
         return _json_response(HTTPStatus.NOT_FOUND, {"error": "not found"})
 

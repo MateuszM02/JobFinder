@@ -107,8 +107,7 @@ The run ends with the tokens the AI used, per model.
 
 When something goes wrong, the run says so at once:
 
-- `[WARNING] ...`: the run goes on without it. Examples are one website or listing page that can't be
-  scraped, one failed preselection batch (its offers are skipped), or an offer page without a description.
+- `[WARNING] ...`: the run goes on without it (one non-AI listing scrape failure or an offer page without a description). Any AI call failure (`LLMError`) stops immediately and saves a temporary JSON checkpoint of progress so far.
 - `job-finder: error in step N/6 (...)`: the run stops, because the report could not be right without it.
   Examples are no offers from any website, every preselection batch failing, or fewer kept offers than
   `min_offers_for_report`.
@@ -270,7 +269,8 @@ each keeping its best 10. The survivors go to a final round that picks the 10 fo
 | `src/WebScrappers/web_scrapper.py` | Runs IntelligentWebScraper on every website's listing pages and offer pages, and turns its rows into offers |
 | `src/listing_finder.py` | Finds a website's listing pages from its links (with the AI), kept in `schema_cache.json` |
 | `src/schema_cache.py` | Which column of each website is what: learned once with the AI, kept in `schema_cache.json` |
-| `src/preselection.py` | Step 3 (cross-board dedup + algorithmic mandatory filter + AI batch preselection) |
+| `src/preselection.py` | Step 3 (algorithmic mandatory filter + 60-day evaluated-offer cache removal + cross-board dedup + AI batch preselection) |
+| `src/evaluated_cache.py` | Persistent 60-day SQLite cache of strong-model evaluated offers (`offer_cache_dir` / `backup321/common/job-finder/` / `YourData/`, not in git) |
 | `src/criteria_engine.py` | 2-mode (`preference` vs `mandatory`) deterministic filter & scoring engine |
 | `src/cost_optimizer.py` | Cross-board dedup, compact LLM serialization, description trimming, token estimator |
 | `src/config_store.py` | Atomic TOML config reader/writer, validator, search presets, and reports store |

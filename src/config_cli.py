@@ -17,6 +17,7 @@ _SETTINGS_KEYS = (
     "offers_in_list",
     "min_offers_for_report",
     "max_pages_per_board",
+    "offer_cache_dir",
     "llm.preselection_model",
     "llm.analysis_model",
 )
@@ -59,6 +60,7 @@ def _example_defaults() -> dict:
     ex = config_store.project_dir() / "YourData.example"
     with open(ex / "settings.toml", "rb") as f:
         settings = tomllib.load(f)
+    settings.setdefault("offer_cache_dir", "")
     if "llm" not in settings and "claude" in settings:
         settings["llm"] = settings.pop("claude")
     with open(ex / "websites.toml", "rb") as f:
@@ -87,7 +89,8 @@ def _get_value(bundle: dict, key: str):
     if key.startswith("llm."):
         return (bundle.get("settings", {}).get("llm") or {}).get(key.split(".", 1)[1])
     if key in _SETTINGS_KEYS:
-        return bundle.get("settings", {}).get(key)
+        val = bundle.get("settings", {}).get(key)
+        return (val or "") if key == "offer_cache_dir" else val
     if key.startswith("search_filters."):
         return (bundle.get("profile", {}).get("search_filters") or {}).get(key.split(".", 1)[1])
     if key.startswith("criteria."):
@@ -101,6 +104,11 @@ def _set_value(bundle: dict, key: str, value) -> None:
         bundle["websites"] = value
     elif key.startswith("llm."):
         bundle["settings"].setdefault("llm", {})[key.split(".", 1)[1]] = value
+    elif key == "offer_cache_dir":
+        if value:
+            bundle["settings"][key] = value
+        else:
+            bundle["settings"].pop(key, None)
     elif key in _SETTINGS_KEYS:
         bundle["settings"][key] = value
     elif key.startswith("search_filters."):
@@ -133,6 +141,13 @@ def _parse_csv(raw: str) -> list[str]:
 def _parse_config_value(key: str, raw: str) -> tuple[bool, object]:
     if key in ("offers_to_scrape", "batch", "offers_in_report", "offers_in_list", "min_offers_for_report", "max_pages_per_board"):
         return _parse_int(raw, key, minimum=1)
+    if key == "offer_cache_dir":
+        val = (raw or "").strip()
+        if val.lower() in ("", "auto", "default", "none"):
+            return True, ""
+        if "\x00" in val:
+            return False, f"{key} must be a valid folder path"
+        return True, val
     if key in ("llm.preselection_model", "llm.analysis_model"):
         val = (raw or "").strip()
         return (True, val) if val else (False, f"{key} must not be empty")

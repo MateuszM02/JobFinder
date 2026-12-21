@@ -23,6 +23,11 @@ min_offers_for_report = 5
 # At most this many pages per listing address (about 50 offers per page).
 max_pages_per_board = 20
 
+# Folder storing `evaluated_offers.db` (60-day cache of strong-model evaluated offers so identical jobs
+# across boards are never summarized twice). Leave commented/empty for auto:
+# `JOB_FINDER_OFFER_CACHE_DIR` env -> `<backup321>/common/job-finder/` (when backup321 exists) -> `YourData/`.
+# offer_cache_dir = ""
+
 [llm]
 # Models of the AI you chose when installing (Claude, ChatGPT or Antigravity; change it with
 # `intelligent-web-scraper provider`). "fast" and "strong" follow that choice:
