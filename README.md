@@ -270,7 +270,7 @@ each keeping its best 10. The survivors go to a final round that picks the 10 fo
 | `src/listing_finder.py` | Finds a website's listing pages from its links (with the AI), kept in `schema_cache.json` |
 | `src/schema_cache.py` | Which column of each website is what: learned once with the AI, kept in `schema_cache.json` |
 | `src/preselection.py` | Step 3 (algorithmic mandatory filter + 60-day evaluated-offer cache removal + cross-board dedup + AI batch preselection) |
-| `src/evaluated_cache.py` | Persistent 60-day SQLite cache of strong-model evaluated offers (`offer_cache_dir` / `backup321/common/job-finder/` / `YourData/`, not in git) |
+| `src/evaluated_cache.py` | Persistent 60-day SQLite cache of strong-model evaluated offers (`offer_cache_dir` / `backup321/common/projects/JobFinder/YourData/` / `YourData/`, not in git) |
 | `src/criteria_engine.py` | 2-mode (`preference` vs `mandatory`) deterministic filter & scoring engine |
 | `src/cost_optimizer.py` | Cross-board dedup, compact LLM serialization, description trimming, token estimator |
 | `src/config_store.py` | Atomic TOML config reader/writer, validator, search presets, and reports store |

@@ -24,8 +24,8 @@ min_offers_for_report = 5
 max_pages_per_board = 20
 
 # Folder storing `evaluated_offers.db` (60-day cache of strong-model evaluated offers so identical jobs
-# across boards are never summarized twice). Leave commented/empty for auto:
-# `JOB_FINDER_OFFER_CACHE_DIR` env -> `<backup321>/common/job-finder/` (when backup321 exists) -> `YourData/`.
+# across boards are never summarized twice, regardless of profile). Leave commented/empty for auto:
+# `JOB_FINDER_OFFER_CACHE_DIR` env -> `<backup321>/common/projects/JobFinder/YourData/` (when backup321 exists) -> `YourData/`.
 # offer_cache_dir = ""
 
 [llm]

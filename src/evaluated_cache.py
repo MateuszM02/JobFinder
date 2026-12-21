@@ -6,11 +6,12 @@ regardless of URL, with a normalized URL fallback when company or title is missi
 
 Each machine stores `evaluated_offers.db` outside git, choosing:
   1. Explicit `JOB_FINDER_OFFER_CACHE_DIR` env override or user-configured `offer_cache_dir`.
-  2. `<backup321 localRoot>/common/job-finder/` when backup321's common folder exists.
+  2. `<backup321 localRoot>/common/projects/JobFinder/YourData/` when backup321's common folder exists.
   3. `<YourData>/` fallback on standalone machines without backup321.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -25,6 +26,7 @@ from criteria_engine import fold_text
 
 CACHE_FILENAME = "evaluated_offers.db"
 CACHE_TTL_DAYS = 60
+GLOBAL_SCOPE_KEY = "all"
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS evaluated_offers (
@@ -124,7 +126,7 @@ def resolve_cache_dir(
         return _resolve_user_path(configured_dir, base_dir=data_root, home_path=home_path), "configured"
 
     if common := _detect_backup321_common(home_path, eff_env, plat):
-        return (common / "job-finder").resolve(), "backup321"
+        return (common / "projects" / "JobFinder" / "YourData").resolve(), "backup321"
 
     return your_data_dir.resolve(), "YourData"
 
@@ -161,14 +163,6 @@ def offer_cache_key(offer: dict) -> str:
     if url:
         return "url:" + hashlib.sha256(url.encode("utf-8")).hexdigest()[:32]
     return ""
-
-
-def profile_scope_key(profile: dict | None, profile_name: str = "") -> str:
-    """Cache scope per named profile and folded target role so profile changes never collide."""
-    name = (profile_name or "").strip().lower() or "default"
-    role = _fold_words(str((profile or {}).get("stanowisko") or ""))
-    raw = f"{name}\x1f{role}"
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
 
 
 def _connect(db_path: Path) -> sqlite3.Connection:
@@ -257,34 +251,29 @@ def _prune_expired(conn: sqlite3.Connection, *, now: float, ttl_days: int) -> in
 
 def filter_cached_offers(
     offers: list[dict],
-    profile: dict | None,
+    profile: dict | None = None,
     *,
     profile_name: str | None = None,
     cache_path: Path | None = None,
     now: float | None = None,
     ttl_days: int = CACHE_TTL_DAYS,
 ) -> tuple[list[dict], int, int, int]:
-    """Prune expired (>60d) rows, then drop offers already evaluated in the cache for this profile.
+    """Prune expired (>60d) rows, then drop offers already evaluated in the last 60 days regardless of profile.
 
-    Returns `(kept_offers, skipped_count, expired_removed, active_in_scope)`.
+    Matches by cross-board `(company, title)` key or normalized URL.
+    Returns `(kept_offers, skipped_count, expired_removed, active_count)`.
     """
-    if profile_name is None:
-        loaded_cfg = sys.modules.get("configuration")
-        profile_name = getattr(loaded_cfg, "PROFILE_NAME", "") if loaded_cfg is not None else ""
-
     db_path = Path(cache_path) if cache_path is not None else cache_db_path()
     ts_now = float(time.time() if now is None else now)
-    scope = profile_scope_key(profile, profile_name or "")
 
     conn = _connect(db_path)
     try:
         _reconcile_conflicts(conn, db_path)
         expired_removed = _prune_expired(conn, now=ts_now, ttl_days=ttl_days)
         conn.commit()
-        cached_keys = {
-            row[0]
-            for row in conn.execute("SELECT offer_key FROM evaluated_offers WHERE scope_key = ?", (scope,))
-        }
+        rows = conn.execute("SELECT offer_key, url FROM evaluated_offers").fetchall()
+        cached_keys = {r[0] for r in rows if r[0]}
+        cached_urls = {u for _, raw_u in rows if (u := _norm_url(str(raw_u or "")))}
     finally:
         conn.close()
 
@@ -292,7 +281,8 @@ def filter_cached_offers(
     skipped = 0
     for offer in offers:
         key = offer_cache_key(offer)
-        if key and key in cached_keys:
+        url = _norm_url(str(offer.get("link") or offer.get("id") or "")) if isinstance(offer, dict) else ""
+        if (key and key in cached_keys) or (url and url in cached_urls):
             skipped += 1
         else:
             kept.append(offer)
@@ -301,23 +291,19 @@ def filter_cached_offers(
 
 def record_evaluated_offers(
     offers: list[dict],
-    profile: dict | None,
+    profile: dict | None = None,
     *,
     profile_name: str | None = None,
     cache_path: Path | None = None,
     now: float | None = None,
     ttl_days: int = CACHE_TTL_DAYS,
 ) -> int:
-    """Persist strong-model evaluated offers with timestamp and prune entries older than `ttl_days`."""
+    """Persist strong-model evaluated offers globally (across all profiles) and prune entries older than `ttl_days`."""
     if not offers:
         return 0
-    if profile_name is None:
-        loaded_cfg = sys.modules.get("configuration")
-        profile_name = getattr(loaded_cfg, "PROFILE_NAME", "") if loaded_cfg is not None else ""
 
     db_path = Path(cache_path) if cache_path is not None else cache_db_path()
     ts_now = float(time.time() if now is None else now)
-    scope = profile_scope_key(profile, profile_name or "")
 
     rows = []
     for offer in offers:
@@ -325,7 +311,7 @@ def record_evaluated_offers(
         if not key:
             continue
         rows.append((
-            scope,
+            GLOBAL_SCOPE_KEY,
             key,
             str(offer.get("firma") or ""),
             str(offer.get("stanowisko") or ""),
@@ -333,6 +319,7 @@ def record_evaluated_offers(
             ts_now,
         ))
     if not rows:
+        return 0
         return 0
 
     conn = _connect(db_path)
@@ -406,3 +393,104 @@ def cache_stats(
     except (sqlite3.DatabaseError, OSError) as exc:
         info["error"] = str(exc)
     return info
+
+
+_REPORT_STAMP_RE = re.compile(r"_(\d{8})_(\d{6})(?:_|\.)")
+_MD_DATE_RE = re.compile(r"(\d{4}-\d{2}-\d{2})")
+_MODE_SUFFIX_RE = re.compile(
+    r"(?:,\s*(?:100%\s*)?(?:remote|hybrid|office|zdalnie|hybrydowo|stacjonarnie|b2b|uop|freelance|mid|junior|senior)\b.*|\s*\((?:100%\s*remote|remote|b2b|hybrid)[^)]*\))$",
+    re.IGNORECASE,
+)
+
+
+def _timestamp_from_path(path: Path) -> float:
+    name = path.name
+    if m := _REPORT_STAMP_RE.search(name):
+        try:
+            dt = datetime.strptime(f"{m.group(1)}_{m.group(2)}", "%Y%m%d_%H%M%S").replace(tzinfo=timezone.utc)
+            return dt.timestamp()
+        except ValueError:
+            pass
+    if m := _MD_DATE_RE.search(name):
+        try:
+            dt = datetime.strptime(m.group(1), "%Y-%m-%d").replace(hour=12, tzinfo=timezone.utc)
+            return dt.timestamp()
+        except ValueError:
+            pass
+    try:
+        return float(path.stat().st_mtime)
+    except OSError:
+        return float(time.time())
+
+
+def parse_report_txt(text: str) -> list[dict]:
+    """Parse JobFinder `.txt` offer reports (`[N]`, `- Firma:`, `- Stanowisko:`, `- Link:`) into offer dicts."""
+    offers: list[dict] = []
+    cur: dict[str, str] | None = None
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if re.fullmatch(r"\[\d+\]", line):
+            if cur and (cur.get("firma") or cur.get("stanowisko") or cur.get("link")):
+                offers.append(cur)
+            cur = {"firma": "", "stanowisko": "", "link": ""}
+            continue
+        if cur is None:
+            continue
+        if line.startswith("- Firma:"):
+            cur["firma"] = line.split(":", 1)[1].strip()
+        elif line.startswith("- Stanowisko:"):
+            cur["stanowisko"] = line.split(":", 1)[1].strip()
+        elif line.startswith("- Link:"):
+            cur["link"] = line.split(":", 1)[1].strip()
+    if cur and (cur.get("firma") or cur.get("stanowisko") or cur.get("link")):
+        offers.append(cur)
+    return offers
+
+
+def parse_applications_md(text: str) -> list[dict]:
+    """Parse daily application markdown tables (`| # | Company | Position | ... | Offer URL |`)."""
+    offers: list[dict] = []
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not (line.startswith("|") and line.endswith("|")):
+            continue
+        cells = [c.strip() for c in line.strip("|").split("|")]
+        if len(cells) < 4 or not cells[0].isdigit():
+            continue
+        company = cells[1].strip()
+        raw_pos = cells[2].strip()
+        position = _MODE_SUFFIX_RE.sub("", raw_pos).strip() or raw_pos
+        urls = [u.rstrip(").,;") for u in re.findall(r"https?://[^\s|<>\"']+", " ".join(cells[3:]))]
+        if urls:
+            for url in urls:
+                offers.append({"firma": company, "stanowisko": position, "link": url})
+        elif company and position:
+            offers.append({"firma": company, "stanowisko": position, "link": ""})
+    return offers
+
+
+def seed_from_paths(
+    paths: list[Path],
+    *,
+    cache_path: Path | None = None,
+    ttl_days: int = CACHE_TTL_DAYS,
+) -> dict[str, int]:
+    """Seed `evaluated_offers.db` from existing `.txt` reports and `.md` application logs."""
+    by_file = 0
+    total_offers = 0
+    for src in paths:
+        p = Path(src)
+        if not p.is_file():
+            continue
+        text = p.read_text(encoding="utf-8", errors="replace")
+        if p.suffix.lower() == ".md":
+            parsed = parse_applications_md(text)
+        else:
+            parsed = parse_report_txt(text)
+        if not parsed:
+            continue
+        ts = _timestamp_from_path(p)
+        written = record_evaluated_offers(parsed, cache_path=cache_path, now=ts, ttl_days=ttl_days)
+        total_offers += written
+        by_file += 1
+    return {"files_loaded": by_file, "offers_recorded": total_offers}

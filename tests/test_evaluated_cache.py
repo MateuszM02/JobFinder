@@ -91,23 +91,22 @@ def test_60_day_ttl_records_skips_and_prunes_expired(tmp_path):
     assert ec.cache_stats(cache_path=db, now=t61)["expired"] == 0
 
 
-def test_profile_and_role_isolation(tmp_path):
+def test_evaluated_offer_not_re_evaluated_regardless_of_profile(tmp_path):
     db = tmp_path / "evaluated_offers.db"
     py_profile = {"stanowisko": "Python Developer"}
     cpp_profile = {"stanowisko": "C++ Developer"}
-    offer = _offer("Acme", "Software Engineer")
+    offer = _offer("Acme", "Software Engineer", "https://justjoin.it/se-1")
 
     ec.record_evaluated_offers([offer], py_profile, profile_name="py", cache_path=db, now=1000.0)
 
-    # Same offer stays uncached for a different profile
+    # Same offer is skipped even under a different profile or changed target role
     kept_cpp, skipped_cpp, _, _ = ec.filter_cached_offers([offer], cpp_profile, profile_name="cpp", cache_path=db, now=1001.0)
-    assert skipped_cpp == 0 and len(kept_cpp) == 1
+    assert skipped_cpp == 1 and kept_cpp == []
 
-    # Changing target role in default profile also keeps offer uncached
-    kept_other_role, skipped_other_role, _, _ = ec.filter_cached_offers(
-        [offer], {"stanowisko": "Data Engineer"}, profile_name="py", cache_path=db, now=1001.0
-    )
-    assert skipped_other_role == 0 and len(kept_other_role) == 1
+    # Matching canonical URL also catches minor company formatting differences across logs
+    variant_company = _offer("Acme Sp. z o.o.", "Software Engineer", "https://justjoin.it/se-1/")
+    kept_var, skipped_var, _, _ = ec.filter_cached_offers([variant_company], {"stanowisko": "AI"}, profile_name="ai", cache_path=db, now=1001.0)
+    assert skipped_var == 1 and kept_var == []
 
 
 def test_cache_dir_precedence_user_defined_backup321_and_fallback(tmp_path):
@@ -151,7 +150,7 @@ def test_cache_dir_precedence_user_defined_backup321_and_fallback(tmp_path):
         your_data_dir=your_data,
         data_root=data_root,
     )
-    assert src_b321 == "backup321" and p_b321 == (sync_root / "common" / "job-finder").resolve()
+    assert src_b321 == "backup321" and p_b321 == (sync_root / "common" / "projects" / "JobFinder" / "YourData").resolve()
 
     # 4. Fallback to YourData/ when backup321 common folder does not exist
     (sync_root / "common").rmdir()
@@ -171,11 +170,15 @@ def test_reconciles_backup321_conflict_db_copies(tmp_path):
     conflict = tmp_path / "evaluated_offers.db.conflict1"
     prof = {"stanowisko": "Python Dev"}
 
-    ec.record_evaluated_offers([_offer("Acme", "Role A")], prof, profile_name="", cache_path=db, now=1000.0)
-    ec.record_evaluated_offers([_offer("Beta", "Role B")], prof, profile_name="", cache_path=conflict, now=2000.0)
+    ec.record_evaluated_offers([_offer("Acme", "Role A", "https://justjoin.it/a")], prof, profile_name="", cache_path=db, now=1000.0)
+    ec.record_evaluated_offers([_offer("Beta", "Role B", "https://justjoin.it/b")], prof, profile_name="", cache_path=conflict, now=2000.0)
 
     kept, skipped, _, active = ec.filter_cached_offers(
-        [_offer("Acme", "Role A"), _offer("Beta", "Role B"), _offer("Gamma", "Role C")],
+        [
+            _offer("Acme", "Role A", "https://justjoin.it/a"),
+            _offer("Beta", "Role B", "https://justjoin.it/b"),
+            _offer("Gamma", "Role C", "https://justjoin.it/c"),
+        ],
         prof,
         profile_name="",
         cache_path=db,
@@ -331,4 +334,37 @@ def test_permission_denied_backup321_and_broken_settings_do_not_crash(monkeypatc
     rc = cli.main(["doctor"])
     out = capsys.readouterr().out
     assert rc == 1 and "[FAIL] settings" in out and "offer_cache" in out
+
+
+def test_seed_from_reports_and_daily_application_md_logs(tmp_path):
+    report = tmp_path / "best_offers_1000_20_0_20261220_183943_ai.txt"
+    report.write_text(
+        "[1]\n- Firma: IN4GE sp. z o.o.\n- Stanowisko: Agentic AI Engineer\n\nSzczegóły:\n- Link: https://theprotocol.it/offer/1\n",
+        encoding="utf-8",
+    )
+    md = tmp_path / "applications_2026-12-12.md"
+    md.write_text(
+        "| # | Company | Position | Offer |\n"
+        "|---|---|---|---|\n"
+        "| 1 | Addepto | AI Engineer (Python, GenAI), 100% remote | https://nofluffjobs.com/pl/job/1 (also on https://justjoin.it/job/2) |\n",
+        encoding="utf-8",
+    )
+    db = tmp_path / "evaluated_offers.db"
+    res = ec.seed_from_paths([report, md], cache_path=db)
+    assert res["files_loaded"] == 2
+    assert res["offers_recorded"] == 3  # 1 from txt + 2 URL rows from md
+
+    # Check both cross-board job match and URL match filter out incoming offers on any profile
+    kept, skipped, _, _ = ec.filter_cached_offers(
+        [
+            _offer("Addepto", "AI Engineer (Python, GenAI)", "https://bulldogjob.pl/copy"),
+            _offer("IN4GE sp. z o.o.", "Agentic AI Engineer", "https://other.pl/copy"),
+            _offer("FreshCo", "Python Dev", "https://justjoin.it/new"),
+        ],
+        {"stanowisko": "C++ Developer"},
+        profile_name="cpp",
+        cache_path=db,
+        now=ec._timestamp_from_path(report) + 5 * 86400,
+    )
+    assert skipped == 2 and [o["firma"] for o in kept] == ["FreshCo"]
 

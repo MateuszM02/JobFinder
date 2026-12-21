@@ -2,9 +2,14 @@
 
 All notable changes to **JobFinder** are documented here. `job-finder update` and the platform installers read this file to display what changed on upgrade.
 
+## 0.5.1
+- Changed the default `backup321` offer-cache path from `<common>/job-finder/` to `<backup321 localRoot>/common/projects/JobFinder/YourData/`
+- Switched the 60-day cache to cross-profile scope (`all`) with dual matching by normalized `(company, title)` or normalized `url`, so already-evaluated offers are skipped regardless of active profile
+- Added `seed_from_paths()` (`parse_report_txt`, `parse_applications_md`) to pre-seed `evaluated_offers.db` from prior report `.txt` and daily application `.md` logs with file-date timestamps
+
 ## 0.5.0
-- Added a 60-day persistent SQLite evaluated-offer cache (`evaluated_offers.db`) keyed by normalized `(company, title)` (with canonical URL fallback) and scoped per profile so cross-board duplicates already evaluated by the strong model are pruned right after algorithmic filtering and before the fast preselection LLM
-- Auto-resolves cache storage outside git (`JOB_FINDER_OFFER_CACHE_DIR` / `offer_cache_dir` -> `<backup321 localRoot>/common/job-finder/` -> `YourData/`), prunes entries older than 60 days on subsequent runs, reconciles `backup321` `.conflict*` copies, and exposes `offer_cache_dir` in `job-finder config`, the localhost Web UI, and `job-finder doctor`
+- Added a 60-day persistent SQLite evaluated-offer cache (`evaluated_offers.db`) keyed by normalized `(company, title)` (with canonical URL fallback) so cross-board duplicates already evaluated by the strong model are pruned right after algorithmic filtering and before the fast preselection LLM
+- Auto-resolves cache storage outside git (`JOB_FINDER_OFFER_CACHE_DIR` / `offer_cache_dir` -> `<backup321 localRoot>/common/projects/JobFinder/YourData/` -> `YourData/`), prunes entries older than 60 days on subsequent runs, reconciles `backup321` `.conflict*` copies, and exposes `offer_cache_dir` in `job-finder config`, the localhost Web UI, and `job-finder doctor`
 
 ## 0.4.2
 - Updated documented Antigravity model defaults to Gemini 4 (`gemini-4-hydrogen-low` for `fast`, `gemini-4-neon-high` for `strong`) matching `IntelligentWebScraper` `v0.31.0`

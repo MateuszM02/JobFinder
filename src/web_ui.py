@@ -338,8 +338,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
             <input type="text" id="set-analysis-model">
           </div>
           <div>
-            <label for="set-offer-cache-dir">offer_cache_dir (60-day cache of strong-model evaluated offers; empty = backup321 common/job-finder/ if present, else YourData/)</label>
-            <input type="text" id="set-offer-cache-dir" placeholder="auto (backup321 common/job-finder/ or YourData/)">
+            <label for="set-offer-cache-dir">offer_cache_dir (60-day cache of strong-model evaluated offers; empty = backup321 common/projects/JobFinder/YourData/ if present, else YourData/)</label>
+            <input type="text" id="set-offer-cache-dir" placeholder="auto (backup321 common/projects/JobFinder/YourData/ or YourData/)">
             <div id="offer-cache-hint" style="font-size:0.78rem; color:var(--muted); margin-top:4px;"></div>
           </div>
         </div>
