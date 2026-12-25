@@ -21,6 +21,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from urllib.parse import urlsplit
 
 import configuration
 from llm import describe_usage, extract_json, run_llm
@@ -102,8 +103,14 @@ def search_of(profile):
     return search
 
 
+def _is_http_url(url) -> bool:
+    return isinstance(url, str) and urlsplit(url.strip()).scheme.lower() in ("http", "https")
+
+
 def read_links(url):
     """Every link of a page, read by IntelligentWebScraper: [{"url": ..., "text": ...}]."""
+    if not _is_http_url(url):
+        raise ListingError(f"{url}: unsupported URL scheme (only http:// and https:// are allowed)")
     command = shutil.which(SCRAPER_COMMAND)
     if not command:
         raise ListingError(f"'{SCRAPER_COMMAND}' not found. Run install.ps1 (Windows) or install.sh (macOS / Linux) first.")
@@ -164,14 +171,14 @@ def own_links(found, site):
     """(address, text) of the read links to this website ("https://site/" and "https://site/#jobs" as "https://site")."""
     for link in found:
         url = link.get("url") if isinstance(link, dict) else None
-        if isinstance(url, str) and host(url := url.split("#")[0].rstrip("/")) == site:
+        if isinstance(url, str) and _is_http_url(url := url.split("#")[0].rstrip("/")) and host(url) == site:
             yield url, link.get("text") or ""
 
 
 def lists_offers(url, site, known, read):
     """Whether a built address is a listing of this website: its page links at least MIN_OFFER_LINKS pages
     of the website that are not in `known` (the links of the pages read before: menus, not offers)."""
-    if host(url) != site:
+    if not _is_http_url(url) or host(url) != site:
         return False
     try:
         return len({link for link, _ in own_links(read(url), site)} - known) >= MIN_OFFER_LINKS

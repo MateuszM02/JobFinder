@@ -9,7 +9,6 @@ import argparse
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
-from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 import webbrowser
 
@@ -1283,7 +1282,8 @@ def dispatch_request(method: str, raw_path: str, body: bytes = b"") -> tuple[int
                 errors = search_runner.stop()
             else:
                 name = str(payload.get("profile") or "")
-                if config_store.profile_path(name) is None or not config_store.profile_path(name).is_file():
+                prof_path = config_store.profile_path(name)
+                if prof_path is None or not prof_path.is_file():
                     return _json_response(HTTPStatus.BAD_REQUEST, {"errors": [f"no profile called {name!r}"]})
                 errors = search_runner.start(name)
             if errors:
@@ -1319,6 +1319,28 @@ def dispatch_request(method: str, raw_path: str, body: bytes = b"") -> tuple[int
     return _json_response(HTTPStatus.METHOD_NOT_ALLOWED, {"error": "method not allowed"})
 
 
+_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def _validate_local_request(method: str, headers, content_length: int = 0) -> tuple[int, str] | None:
+    """Reject cross-origin / DNS-rebinding requests against the localhost server."""
+    host_header = (headers.get("Host") or "").strip() if headers else ""
+    if host_header:
+        host_name = (urlsplit(f"http://{host_header}").hostname or "").lower()
+        if host_name and host_name not in _LOCAL_HOSTS:
+            return int(HTTPStatus.FORBIDDEN), f"forbidden Host header: {host_header}"
+    if method in ("PUT", "POST", "DELETE"):
+        origin = (headers.get("Origin") or "").strip() if headers else ""
+        if origin:
+            origin_host = (urlsplit(origin).hostname or "").lower()
+            if origin_host not in _LOCAL_HOSTS:
+                return int(HTTPStatus.FORBIDDEN), f"forbidden cross-origin request: {origin}"
+        ctype = (headers.get("Content-Type") or "").strip().lower() if headers else ""
+        if content_length > 0 and ctype and not ctype.startswith("application/json"):
+            return int(HTTPStatus.UNSUPPORTED_MEDIA_TYPE), "Content-Type must be application/json"
+    return None
+
+
 class JobFinderHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):  # noqa: A002
         pass
@@ -1331,6 +1353,9 @@ class JobFinderHandler(BaseHTTPRequestHandler):
         else:
             if length < 0 or length > MAX_BODY_BYTES:
                 status, ctype, raw = _json_response(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"errors": ["request body too large"]})
+            elif rejected := _validate_local_request(method, self.headers, length):
+                code, msg = rejected
+                status, ctype, raw = _json_response(code, {"errors": [msg]})
             else:
                 body = self.rfile.read(length) if length else b""
                 status, ctype, raw = dispatch_request(method, self.path, body)

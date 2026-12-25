@@ -1,5 +1,4 @@
 from concurrent.futures import ThreadPoolExecutor, as_completed
-import json
 import threading
 
 from checkpoint import active_checkpoint
@@ -19,8 +18,6 @@ Pick at most {count} offers that best match the profile (role, technologies, sen
 location / work mode, preferences), best first. Pick fewer if fewer match reasonably.
 Reply with ONE JSON array of the picked offers' numbers and nothing else, e.g. [12, 3, 40].
 """
-
-OFFER_FIELDS = ("stanowisko", "poziom", "firma", "technologie", "wynagrodzenie", "lokalizacja", "tryb_pracy")
 
 
 def pick(offers, profile, label):

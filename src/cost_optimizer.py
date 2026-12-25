@@ -37,8 +37,8 @@ def deduplicate_offers(offers: list[dict]) -> tuple[list[dict], int]:
     dropped = 0
 
     for offer in offers:
-        company = " ".join(re.findall(r"\w+", fold_text(offer.get("firma") or "")))
-        title = " ".join(re.findall(r"\w+", fold_text(offer.get("stanowisko") or "")))
+        company = " ".join(re.findall(r"[\w+#]+", fold_text(offer.get("firma") or "")))
+        title = " ".join(re.findall(r"[\w+#]+", fold_text(offer.get("stanowisko") or "")))
         if not company or not title:
             kept.append(offer)
             continue

@@ -320,7 +320,6 @@ def record_evaluated_offers(
         ))
     if not rows:
         return 0
-        return 0
 
     conn = _connect(db_path)
     try:

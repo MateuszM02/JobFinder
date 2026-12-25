@@ -285,7 +285,7 @@ each keeping its best 10. The survivors go to a final round that picks the 10 fo
 | `src/file_management.py` | Reads your profile, writes the report |
 | `src/report_checks.py` | Checks the report against the scraped offers |
 | `evals/` | The eval of the AI steps: labelled offers, the script, and past results (see [Evals](#evals)) |
-| `jobFinderPrompt.md` | The ranking instructions (in Polish); `jobFinderPromptOG.md` is their first version |
+| `jobFinderPrompt.md` | The ranking instructions (in Polish) |
 | `dependencies/` | IntelligentWebScraper, downloaded by the installer (not part of this repository) |
 
 ## Evals

@@ -236,9 +236,11 @@ def fetch_jobs(profile, fetch=fetch_website):
 
     offers, seen = [], set()
     for offer in chain.from_iterable(zip_longest(*results)):
-        if offer and offer["link"] not in seen:
-            seen.add(offer["link"])
-            offers.append(offer)
+        if offer:
+            key = _norm_url(offer.get("link")) or offer.get("link")
+            if key not in seen:
+                seen.add(key)
+                offers.append(offer)
 
     found = sum(len(result) for result in results)
     print(f"[INFO] Offers from all websites: {len(offers)} ({found - len(offers)} duplicates dropped)")

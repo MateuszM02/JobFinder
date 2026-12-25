@@ -164,8 +164,8 @@ def run_doctor(repo_root: Path = PROJECT_DIR) -> int:
         report("FAIL", "ai", "cannot verify AI provider without intelligent-web-scraper")
 
     yd = config_store.your_data_dir()
-    ok, settings_data, err = _check_toml(yd / "settings.toml", "settings", config_store.validate_settings)
-    if ok:
+    settings_ok, settings_data, err = _check_toml(yd / "settings.toml", "settings", config_store.validate_settings)
+    if settings_ok:
         llm = settings_data.get("llm") or {}
         report(
             "OK",
@@ -215,7 +215,7 @@ def run_doctor(repo_root: Path = PROJECT_DIR) -> int:
 
     from evaluated_cache import CACHE_TTL_DAYS, cache_stats  # noqa: PLC0415
 
-    configured_cache = (settings_data.get("offer_cache_dir") or "") if ok and isinstance(settings_data, dict) else ""
+    configured_cache = (settings_data.get("offer_cache_dir") or "") if settings_ok and isinstance(settings_data, dict) else ""
     oc = cache_stats(configured_dir=configured_cache)
     if oc["error"]:
         report("FAIL", "offer_cache", f"{oc['path']} is unreadable: {oc['error']}")
