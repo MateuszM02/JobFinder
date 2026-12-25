@@ -20,7 +20,6 @@ import re
 import sqlite3
 import sys
 import time
-from urllib.parse import unquote, urlsplit
 
 from utils import norm_url as _norm_url, normalize_job_key_parts
 

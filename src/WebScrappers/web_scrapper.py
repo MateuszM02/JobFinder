@@ -18,7 +18,7 @@ import configuration as config
 from configuration import DESCRIPTION_TIMEOUT, DESCRIPTION_WORKERS, SCRAPER_COMMAND, SCRAPER_TIMEOUT
 from listing_finder import ListingError, forget_listings, listings_for
 from llm import LLMError
-from schema_cache import all_values, field_columns, first_values, first_values_indexed, index_record
+from schema_cache import all_values, all_values_indexed, field_columns, first_values, first_values_indexed, index_record
 from timing import Stopwatch
 from utils import norm_url as _norm_url
 
@@ -128,7 +128,7 @@ def to_offer(record, fields):
         "firma": ", ".join(first_values_indexed(indexed, fields.get("firma", []))),
         "stanowisko": stanowisko,
         "technologie": list(dict.fromkeys(t.strip() for value in technologies for t in re.split(r"[|,]", value) if t.strip())),
-        "wynagrodzenie": salary_text(list(dict.fromkeys(v for c in fields.get("wynagrodzenie", []) for v in first_values_indexed(indexed, [c])))),
+        "wynagrodzenie": salary_text(all_values_indexed(indexed, fields.get("wynagrodzenie", []))),
         "lokalizacja": ", ".join(first_values_indexed(indexed, fields.get("lokalizacja", []))),
         "tryb_pracy": ", ".join(first_values_indexed(indexed, fields.get("tryb_pracy", []))),
         "poziom": ", ".join(first_values_indexed(indexed, fields.get("poziom", []))),

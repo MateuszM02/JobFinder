@@ -442,13 +442,27 @@ def filter_offers(offers: list[dict], profile: dict) -> FilterReport:
 
 
 def describe_criteria_for_llm(profile: dict) -> str:
-    """Short summary of active criteria modes and preference weights to guide LLM scoring."""
+    """Short summary of active criteria modes, preference weights, and non-mandatory search filters."""
     criteria = normalize_criteria(profile)
     mandatory = [name for name, cfg in criteria.items() if cfg["mode"] == "mandatory"]
     prefs = [f"{name} ({cfg['weight']} pts)" for name, cfg in criteria.items() if cfg["mode"] == "preference" and name in CORE_CRITERIA]
+    filters = _get_dict(profile, "search_filters")
+    filter_bits = []
+    for key in ("seniority", "contract_types", "required_keywords", "excluded_keywords", "excluded_companies"):
+        vals = [v.strip() for v in (filters.get(key) or []) if isinstance(v, str) and v.strip()]
+        if vals and criteria.get(key, {}).get("mode") != "mandatory":
+            w = criteria.get(key, {}).get("weight", 0)
+            filter_bits.append(f"{key}={', '.join(vals)} ({w} pts)")
+    min_sal = filters.get("min_salary_pln")
+    if isinstance(min_sal, (int, float)) and not isinstance(min_sal, bool) and min_sal > 0:
+        if criteria.get("wynagrodzenie", {}).get("mode") != "mandatory":
+            filter_bits.append(f"min_salary_pln={int(min_sal)}")
+
     parts = []
     if mandatory:
         parts.append("Mandatory criteria (already algorithmically verified): " + ", ".join(mandatory) + ".")
     if prefs:
         parts.append("Preference criteria weights (if a field is empty/missing on an offer, decide points reasonably without guessing): " + ", ".join(prefs) + ".")
+    if filter_bits:
+        parts.append("Additional preference filters: " + "; ".join(filter_bits) + ".")
     return " ".join(parts)

@@ -19,6 +19,7 @@ A field can have several columns: the first one with a value is used (all of the
 the description). Columns of numbered lists ("jobLocation[0]...", "jobLocation[1]...") count as one,
 "jobLocation[]...".
 """
+import copy
 from functools import lru_cache
 import json
 import os
@@ -158,38 +159,41 @@ def all_values_indexed(indexed, columns):
 
 
 def load_cache():
-    try:
-        st = SCHEMA_CACHE_FILE.stat()
-    except FileNotFoundError:
-        _CACHE_MEM["key"] = None
-        _CACHE_MEM["data"] = {}
-        return {}
-    except OSError as e:
-        print(f"[WARNING] {SCHEMA_CACHE_FILE} can't be read ({e}); the websites' columns will be learned again.")
-        return {}
-    cache_key = (str(SCHEMA_CACHE_FILE), st.st_mtime_ns, st.st_size)
-    if _CACHE_MEM["key"] == cache_key and isinstance(_CACHE_MEM["data"], dict):
-        return _CACHE_MEM["data"]
-    try:
-        cache = json.loads(SCHEMA_CACHE_FILE.read_text(encoding="utf-8"))
-        data = cache if isinstance(cache, dict) else {}
-        _CACHE_MEM["key"] = cache_key
-        _CACHE_MEM["data"] = data
-        return data
-    except (OSError, json.JSONDecodeError) as e:
-        print(f"[WARNING] {SCHEMA_CACHE_FILE} can't be read ({e}); the websites' columns will be learned again.")
-        return {}
+    with CACHE_LOCK:
+        try:
+            st = SCHEMA_CACHE_FILE.stat()
+        except FileNotFoundError:
+            _CACHE_MEM["key"] = None
+            _CACHE_MEM["data"] = {}
+            return {}
+        except OSError as e:
+            print(f"[WARNING] {SCHEMA_CACHE_FILE} can't be read ({e}); the websites' columns will be learned again.")
+            return {}
+        cache_key = (str(SCHEMA_CACHE_FILE), st.st_mtime_ns, st.st_size)
+        if _CACHE_MEM["key"] == cache_key and isinstance(_CACHE_MEM["data"], dict):
+            return copy.deepcopy(_CACHE_MEM["data"])
+        try:
+            cache = json.loads(SCHEMA_CACHE_FILE.read_text(encoding="utf-8"))
+            data = cache if isinstance(cache, dict) else {}
+            _CACHE_MEM["key"] = cache_key
+            _CACHE_MEM["data"] = data
+            return copy.deepcopy(data)
+        except (OSError, json.JSONDecodeError) as e:
+            print(f"[WARNING] {SCHEMA_CACHE_FILE} can't be read ({e}); the websites' columns will be learned again.")
+            return {}
 
 
 def save_cache(cache):
-    payload = json.dumps(cache, ensure_ascii=False, indent=2) + "\n"
-    atomic_write_text(SCHEMA_CACHE_FILE, payload, prefix=".schema_cache_")
-    try:
-        st = SCHEMA_CACHE_FILE.stat()
-        _CACHE_MEM["key"] = (str(SCHEMA_CACHE_FILE), st.st_mtime_ns, st.st_size)
-        _CACHE_MEM["data"] = cache
-    except OSError:
-        _CACHE_MEM["key"] = None
+    with CACHE_LOCK:
+        snapshot = copy.deepcopy(cache)
+        payload = json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n"
+        atomic_write_text(SCHEMA_CACHE_FILE, payload, prefix=".schema_cache_")
+        try:
+            st = SCHEMA_CACHE_FILE.stat()
+            _CACHE_MEM["key"] = (str(SCHEMA_CACHE_FILE), st.st_mtime_ns, st.st_size)
+            _CACHE_MEM["data"] = snapshot
+        except OSError:
+            _CACHE_MEM["key"] = None
 
 
 def _collect_samples(records, columns, limit=3):

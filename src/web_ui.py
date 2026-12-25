@@ -207,17 +207,23 @@ def _validate_local_request(method: str, headers, content_length: int = 0) -> tu
     """Reject cross-origin / DNS-rebinding requests against the localhost server."""
     host_header = (headers.get("Host") or "").strip() if headers else ""
     if host_header:
-        host_name = (urlsplit(f"http://{host_header}").hostname or "").lower()
-        if host_name and host_name not in _LOCAL_HOSTS:
+        try:
+            host_name = (urlsplit(f"http://{host_header}").hostname or "").lower()
+        except ValueError:
+            return int(HTTPStatus.BAD_REQUEST), f"invalid Host header: {host_header}"
+        if not host_name or host_name not in _LOCAL_HOSTS:
             return int(HTTPStatus.FORBIDDEN), f"forbidden Host header: {host_header}"
     if method in ("PUT", "POST", "DELETE"):
         origin = (headers.get("Origin") or "").strip() if headers else ""
         if origin:
-            origin_host = (urlsplit(origin).hostname or "").lower()
+            try:
+                origin_host = (urlsplit(origin).hostname or "").lower()
+            except ValueError:
+                return int(HTTPStatus.FORBIDDEN), f"invalid Origin header: {origin}"
             if origin_host not in _LOCAL_HOSTS:
                 return int(HTTPStatus.FORBIDDEN), f"forbidden cross-origin request: {origin}"
         ctype = (headers.get("Content-Type") or "").strip().lower() if headers else ""
-        if content_length > 0 and ctype and not ctype.startswith("application/json"):
+        if content_length > 0 and (not ctype or not ctype.startswith("application/json")):
             return int(HTTPStatus.UNSUPPORTED_MEDIA_TYPE), "Content-Type must be application/json"
     return None
 

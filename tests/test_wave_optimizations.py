@@ -276,3 +276,41 @@ def test_wave3_collect_samples_and_compiled_profile_match_exact_results():
     assert llm.extract_json(chatter) == {"ok": 42}
 
 
+def test_verifier_fixes_search_filters_cache_snapshot_and_local_host_edge_cases(tmp_path, monkeypatch):
+    import criteria_engine
+    import schema_cache
+
+    # 1. Preference search_filters values remain visible to LLMs via describe_criteria_for_llm
+    profile = {
+        "stanowisko": "Python Dev",
+        "search_filters": {
+            "contract_types": ["b2b"],
+            "required_keywords": ["FastAPI"],
+            "min_salary_pln": 12000,
+        },
+        "criteria": {
+            "wynagrodzenie": {"mode": "preference", "weight": 20},
+            "contract_types": {"mode": "preference", "weight": 10},
+        },
+    }
+    policy = criteria_engine.describe_criteria_for_llm(profile)
+    assert "contract_types=b2b" in policy
+    assert "required_keywords=FastAPI" in policy
+    assert "min_salary_pln=12000" in policy
+
+    # 2. load_cache returns an isolated copy so concurrent callers cannot mutate _CACHE_MEM["data"]
+    cache_path = tmp_path / "schema_cache.json"
+    monkeypatch.setattr(schema_cache, "SCHEMA_CACHE_FILE", cache_path)
+    schema_cache.save_cache({"site.pl": {"listings": []}})
+    c1 = schema_cache.load_cache()
+    c1["site.pl"]["mutated"] = True
+    c2 = schema_cache.load_cache()
+    assert "mutated" not in c2["site.pl"]
+
+    # 3. _validate_local_request catches malformed Host, empty hostname, and missing Content-Type
+    assert web_ui._validate_local_request("GET", {"Host": "[invalid"})[0] == 400
+    assert web_ui._validate_local_request("GET", {"Host": ":8765"})[0] == 403
+    assert web_ui._validate_local_request("POST", {"Host": "127.0.0.1:8765"}, 12)[0] == 415
+
+
+
