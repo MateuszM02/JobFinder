@@ -193,7 +193,16 @@ def field_columns(url, kind, records, ask=ask_ai, announce=True):
                   if new else f"no column known yet for {', '.join(outdated)}")
         print(f"[INFO] {site}: {reason}: the AI matches them with the offer's fields...")
         watch = Stopwatch()
-        mapping, usage = ask(kind, records)
+        ask_records = records
+        if new and entry["fields"] and not outdated:
+            new_set = set(new)
+            filtered = [
+                {k: v for k, v in r.items() if k == "url" or column_name(k) in new_set}
+                for r in records
+            ]
+            if any(len(r) > (1 if "url" in r else 0) for r in filtered):
+                ask_records = filtered
+        mapping, usage = ask(kind, ask_records)
         fields = {field: list(dict.fromkeys(entry["fields"].get(field, []) + mapping.get(field, []))) for field in PAGE_FIELDS[kind]}
         cache.setdefault(site, {}).setdefault("columns", {})[kind] = {"columns": entry["columns"] + new, "fields": fields}
         save_cache(cache)

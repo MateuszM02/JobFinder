@@ -111,3 +111,118 @@ def test_wave1_updater_escapes_single_quotes_in_powershell_path(tmp_path, monkey
     assert updater._run_installer(repo) is True
     script = seen_cmd[seen_cmd.index("-Command") + 1]
     assert "O''Brien JobFinder" in script
+
+
+def test_wave2_pipe_table_and_scaled_batches_reduce_tokens_and_calls(monkeypatch):
+    import preselection
+
+    sample = [
+        _offer(f"Co{i}", f"Python Developer {i}", f"https://justjoin.it/{i}")
+        for i in range(37)
+    ]
+    profile = {
+        "stanowisko": "Python Dev",
+        "criteria": {"wynagrodzenie": {"mode": "mandatory", "weight": 30}},
+        "search_filters": {"excluded_keywords": ["PHP"]},
+    }
+    captured = []
+    monkeypatch.setattr(preselection, "run_llm", lambda m, t: (captured.append(t), ("[1,2]", {}))[1])
+    preselection.pick(sample, profile, "t")
+    prompt = captured[0]
+    offers_block = prompt.split("OFFERS:\n", 1)[1]
+    assert '"stanowisko":' not in offers_block
+    assert '"criteria":' not in prompt and '"search_filters":' not in prompt
+    assert "1. Python Developer 0|" in offers_block
+
+    # 1,000 offers with LIST_MAX_COUNT=100 -> 6 calls / 2 rounds (down from 11 calls / 4 rounds)
+    batch_sizes = []
+    monkeypatch.setattr(preselection, "LIST_MAX_COUNT", 100)
+
+    def fake_tournament(m, t):
+        import re as _re
+        lim = int(_re.search(r"Pick at most (\d+) offers", t).group(1))
+        rows = [ln for ln in t.split("OFFERS:\n", 1)[1].splitlines() if ln.strip()]
+        batch_sizes.append((len(rows), lim))
+        return json.dumps(list(range(1, min(lim, len(rows)) + 1))), {}
+
+    monkeypatch.setattr(preselection, "run_llm", fake_tournament)
+    preselection.preselect([_offer(f"C{i}", f"Role {i}", f"https://x/{i}") for i in range(1000)], profile)
+    assert len(batch_sizes) == 6
+    assert batch_sizes[-1] == (150, 100)
+
+    # 201 offers rebalance to [101, 100] instead of [200, 1]
+    assert [len(b) for b in preselection._split_batches(list(range(201)), 200)] == [101, 100]
+
+
+def test_wave2_analyzer_hydrates_slim_ids_and_strips_rodo(monkeypatch):
+    import analyzer
+    import report_checks
+
+    rodo = "\n\nKlauzula informacyjna RODO: Administratorem danych osobowych jest Example Sp. z o.o. " + ("x " * 300)
+    offers = [{
+        "id": "https://justjoin.it/o/1",
+        "link": "https://justjoin.it/o/1",
+        "firma": "Acme Sp. z o.o.",
+        "stanowisko": "Python Engineer",
+        "technologie": ["Python", "SQL"],
+        "wynagrodzenie": "12000 - 15000 PLN",
+        "lokalizacja": "Wrocław",
+        "tryb_pracy": "Zdalnie",
+        "opis": ("Great Python backend role building APIs. " * 25) + rodo,
+    }]
+    profile = {"stanowisko": "Python", "criteria": {"wynagrodzenie": {"mode": "mandatory"}}}
+    seen = []
+
+    def fake_llm(model, text):
+        seen.append(text)
+        reply = {
+            "raport": [{
+                "miejsce": 1,
+                "id": 1,
+                "streszczenie_opisu": "Backend Python APIs.",
+                "dopasowanie_procent": 90,
+                "dopasowanie_szczegoly": {"technologie": "ok"},
+                "zalety": ["Python", "Remote"],
+                "wady_ryzyka": ["None", "Check team"],
+                "uwagi_koncowe": "Good fit.",
+            }],
+            "informacja_o_mniejszej_liczbie_ofert": "",
+        }
+        return json.dumps(reply), {}
+
+    monkeypatch.setattr(analyzer, "run_llm", fake_llm)
+    report, _ = analyzer.analyze_offers(offers, profile)
+    assert "Klauzula informacyjna RODO" not in seen[0]
+    assert "https://justjoin.it/o/1" not in seen[0]
+    assert report_checks.check_report(report, offers) == []
+    assert report["raport"][0]["firma"] == "Acme Sp. z o.o."
+    assert report["raport"][0]["szczegoly"]["link"] == "https://justjoin.it/o/1"
+
+
+def test_wave2_fetch_jobs_runs_concurrently_and_preserves_order(monkeypatch, tmp_path):
+    import threading
+
+    monkeypatch.setattr(configuration, "WEBSITES", ["first.pl", "second.pl", "third.pl"])
+    monkeypatch.setattr(configuration, "OFFERS_MAX_COUNT", 30)
+    monkeypatch.setattr(configuration, "BATCH", 1)
+    monkeypatch.setattr(configuration, "YOUR_DATA_DIR", tmp_path)
+
+    barrier = threading.Barrier(3, timeout=3.0)
+
+    def parallel_fetch(site, max_records, profile):
+        barrier.wait()  # proves all 3 run concurrently
+        return [_offer(site, f"Role on {site}", f"https://{site}/1")]
+
+    offers = web_scrapper.fetch_jobs({}, fetch=parallel_fetch)
+    assert [o["firma"] for o in offers] == ["first.pl", "second.pl", "third.pl"]
+
+
+def test_wave2_listing_finder_filters_non_listing_paths():
+    links = [
+        {"url": "https://jobs.pl/login", "text": "Login"},
+        {"url": "https://jobs.pl/privacy", "text": "Privacy"},
+        {"url": "https://jobs.pl/assets/logo.png", "text": "Logo"},
+        {"url": "https://jobs.pl/offers/python", "text": "Python"},
+    ]
+    assert list(listing_finder.own_links(links, "jobs.pl")) == [("https://jobs.pl/offers/python", "Python")]
+

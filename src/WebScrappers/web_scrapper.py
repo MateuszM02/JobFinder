@@ -223,7 +223,36 @@ def fetch_jobs(profile, fetch=fetch_website):
     by link, as lists shift between runs."""
     websites = config.WEBSITES
     per_website = max(1, config.OFFERS_MAX_COUNT // len(websites))
-    fetched = [fetch(site, config.BATCH * per_website, profile) for site in websites]
+    if len(websites) > 1:
+        results_by_idx = {}
+        stop_event = threading.Event()
+
+        def _run_site(idx, site):
+            if stop_event.is_set():
+                return []
+            try:
+                return fetch(site, config.BATCH * per_website, profile)
+            except LLMError:
+                stop_event.set()
+                raise
+
+        with ThreadPoolExecutor(max_workers=min(3, len(websites))) as pool:
+            future_to_idx = {
+                pool.submit(_run_site, idx, site): idx
+                for idx, site in enumerate(websites)
+            }
+            try:
+                for future in as_completed(future_to_idx):
+                    idx = future_to_idx[future]
+                    results_by_idx[idx] = future.result()
+            except LLMError:
+                stop_event.set()
+                for pending in future_to_idx:
+                    pending.cancel()
+                raise
+        fetched = [results_by_idx[i] for i in range(len(websites))]
+    else:
+        fetched = [fetch(site, config.BATCH * per_website, profile) for site in websites]
     given = set()
     if config.BATCH > 1 and seen_file().exists():
         given = set(json.loads(seen_file().read_text(encoding="utf-8")))

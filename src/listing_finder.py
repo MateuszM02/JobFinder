@@ -18,6 +18,7 @@ websites.toml only needs its address ("bulldogjob.pl").
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -167,11 +168,20 @@ def ask_ai(site, profile, candidates):
     return numbers("listings", LISTINGS_PER_WEBSITE), numbers("explore", LINK_PAGES_PER_ROUND), built, describe_usage(usage)
 
 
+_NON_LISTING_PATH_RE = re.compile(
+    r"(?:/(?:login|signin|sign-in|signup|sign-up|register|logout|privacy|terms|cookies|regulamin|"
+    r"polityka(?:-prywatnosci)?|contact|kontakt|about)(?:/|$)|\.(?:pdf|png|jpe?g|svg|webp|gif|css|js|ico)$)",
+    re.IGNORECASE,
+)
+
+
 def own_links(found, site):
     """(address, text) of the read links to this website ("https://site/" and "https://site/#jobs" as "https://site")."""
     for link in found:
         url = link.get("url") if isinstance(link, dict) else None
         if isinstance(url, str) and _is_http_url(url := url.split("#")[0].rstrip("/")) and host(url) == site:
+            if _NON_LISTING_PATH_RE.search(urlsplit(url).path or ""):
+                continue
             yield url, link.get("text") or ""
 
 

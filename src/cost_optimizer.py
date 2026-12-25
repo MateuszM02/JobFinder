@@ -12,8 +12,23 @@ import re
 from criteria_engine import filter_offers, fold_text
 
 OFFER_PRESELECTION_FIELDS = ("stanowisko", "poziom", "firma", "technologie", "wynagrodzenie", "lokalizacja", "tryb_pracy")
+PRESELECTION_TABLE_HEADER = (
+    "Format per line: #. stanowisko|poziom|firma|technologie|wynagrodzenie|lokalizacja|tryb_pracy (empty = unknown)"
+)
 MAX_DESCRIPTION_CHARS = 6000
 CHARS_PER_TOKEN_ESTIMATE = 3.8  # conservative average for Polish + English + JSON
+_RODO_FOOTER_RE = re.compile(
+    r"(?:^|\n)[ \t]*(?:#+\s*)?(?:"
+    r"klauzula\s+informacyjna|"
+    r"administratorem\s+danych\s+osobowych|"
+    r"wyra[żz]am\s+zgod[ęe]\s+na\s+przetwarzanie|"
+    r"informacja\s+o\s+przetwarzaniu\s+danych|"
+    r"rodo\s*:|"
+    r"gdpr\s*(?:notice|clause|statement)?\s*:|"
+    r"privacy\s+notice\s*:"
+    r")",
+    re.IGNORECASE,
+)
 
 
 def _richness(offer: dict) -> tuple[int, int, int]:
@@ -66,18 +81,46 @@ def compact_offer_for_preselection(offer: dict) -> dict:
     return compact
 
 
+def strip_profile_for_llm(profile: dict) -> dict:
+    """Drop raw criteria/search_filters JSON when describe_criteria_for_llm already summarizes them."""
+    if not isinstance(profile, dict):
+        return profile
+    return {k: v for k, v in profile.items() if k not in ("criteria", "search_filters")}
+
+
+def _pipe_cell(value) -> str:
+    if value is None or value == "" or value == []:
+        return ""
+    if isinstance(value, list):
+        text = ", ".join(str(v).strip() for v in value if v is not None and str(v).strip())
+    else:
+        text = str(value)
+    return re.sub(r"[\r\n|]+", " ", text).strip()
+
+
+def format_offer_pipe_row(index: int, offer: dict) -> str:
+    """Compact pipe-delimited offer row avoiding repeated Polish JSON keys on every line."""
+    cells = [_pipe_cell(offer.get(field)) for field in OFFER_PRESELECTION_FIELDS]
+    while cells and not cells[-1]:
+        cells.pop()
+    return f"{index}. " + "|".join(cells)
+
+
 def compact_json(obj) -> str:
     """Compact JSON without whitespace bloat."""
     return json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
 
 
 def clean_description(text: str, max_chars: int = MAX_DESCRIPTION_CHARS) -> str:
-    """Collapse repeated whitespace/blank lines and cap huge boilerplate footers."""
+    """Collapse whitespace, strip trailing RODO/GDPR boilerplate, and cap footer bloat."""
     if not isinstance(text, str) or not text:
         return ""
-    # Collapse horizontal spaces and excessive blank lines
     cleaned = re.sub(r"[ \t]+", " ", text)
     cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+    if len(cleaned) >= 400:
+        half = len(cleaned) // 2
+        if match := _RODO_FOOTER_RE.search(cleaned, pos=half):
+            cleaned = cleaned[:match.start()].rstrip()
     if len(cleaned) > max_chars:
         cleaned = cleaned[:max_chars].rstrip() + " […]"
     return cleaned
@@ -94,30 +137,50 @@ def prepare_offers_for_analysis(offers: list[dict]) -> list[dict]:
     return prepared
 
 
+def prepare_analysis_payload(offers: list[dict]) -> tuple[list[dict], dict[str, dict]]:
+    """Build slim integer-ID offers for the strong model plus lookup map for deterministic hydration."""
+    compact_offers: list[dict] = []
+    id_to_offer: dict[str, dict] = {}
+    for idx, offer in enumerate(offers, 1):
+        id_to_offer[str(idx)] = offer
+        slim: dict = {"id": idx}
+        for key, value in offer.items():
+            if key in ("id", "link"):
+                continue
+            if value is None or value == "" or value == []:
+                continue
+            if key == "opis" and isinstance(value, str):
+                cleaned = clean_description(value)
+                if cleaned:
+                    slim["opis"] = cleaned
+            else:
+                slim[key] = value
+        compact_offers.append(slim)
+    return compact_offers, id_to_offer
+
+
 def estimate_tokens(text: str) -> int:
     if not text:
         return 0
     return max(1, int(round(len(text) / CHARS_PER_TOKEN_ESTIMATE)))
 
 
-def estimate_pipeline_savings(offers: list[dict], profile: dict) -> dict:
-    """Compare baseline (unfiltered, verbose JSON) vs optimized (dedup + mandatory filter + compact JSON) payload."""
-    baseline_lines = [
+def estimate_pipeline_savings(offers: list[dict], profile: dict, *, report=None) -> dict:
+    """Compare baseline (unfiltered, verbose JSON) vs optimized (filter + dedup + pipe table) payload."""
+    baseline_text = "\n".join(
         f"{i}. {json.dumps({k: o.get(k, '' if k != 'technologie' else []) for k in OFFER_PRESELECTION_FIELDS}, ensure_ascii=False)}"
         for i, o in enumerate(offers, 1)
-    ]
-    baseline_chars = len("\n".join(baseline_lines))
+    )
+    baseline_chars = len(baseline_text)
 
-    report = filter_offers(offers, profile)
+    if report is None:
+        report = filter_offers(offers, profile)
     deduped, dedup_dropped = deduplicate_offers(report.kept)
-    opt_lines = [
-        f"{i}. {compact_json(compact_offer_for_preselection(o))}"
-        for i, o in enumerate(deduped, 1)
-    ]
-    optimized_chars = len("\n".join(opt_lines))
+    opt_text = "\n".join(format_offer_pipe_row(i, o) for i, o in enumerate(deduped, 1))
+    optimized_chars = len(opt_text)
 
-    base_tokens = estimate_tokens("\n".join(baseline_lines))
-    opt_tokens = estimate_tokens("\n".join(opt_lines)) if opt_lines else 0
+    base_tokens = estimate_tokens(baseline_text)
+    opt_tokens = estimate_tokens(opt_text) if opt_text else 0
     saved_tokens = max(0, base_tokens - opt_tokens)
     savings_pct = round((saved_tokens / base_tokens) * 100.0, 1) if base_tokens > 0 else 0.0
 
