@@ -29,6 +29,7 @@ import threading
 from llm import describe_usage, extract_json, run_llm
 from configuration import PRESELECTION_MODEL, SCHEMA_CACHE_FILE, host
 from timing import Stopwatch
+from utils import atomic_write_text
 
 # What each field means, for the AI. The listing gives the offers; an offer's own page its description.
 SENIORITY = "the seniority level asked for (e.g. junior / mid / senior), as a word, not years"
@@ -181,19 +182,8 @@ def load_cache():
 
 
 def save_cache(cache):
-    SCHEMA_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps(cache, ensure_ascii=False, indent=2) + "\n"
-    fd, tmp_name = tempfile.mkstemp(prefix=".schema_cache_", suffix=".tmp", dir=SCHEMA_CACHE_FILE.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(payload)
-        os.replace(tmp_name, SCHEMA_CACHE_FILE)
-    except Exception:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
+    atomic_write_text(SCHEMA_CACHE_FILE, payload, prefix=".schema_cache_")
     try:
         st = SCHEMA_CACHE_FILE.stat()
         _CACHE_MEM["key"] = (str(SCHEMA_CACHE_FILE), st.st_mtime_ns, st.st_size)

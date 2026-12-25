@@ -169,6 +169,19 @@ def _set_constants():
     SCRAPER_MAX_PAGES = SETTINGS["max_pages_per_board"] # page limit of one listing address (--max-pages), ~50 offers per page
 
 
+def reload_config() -> None:
+    """Reload settings.toml and websites.toml from disk into module constants without restarting."""
+    global ALL_WEBSITES, WEBSITES
+    import config_store  # noqa: PLC0415
+
+    bundle = config_store.load_all_config()
+    SETTINGS.clear()
+    SETTINGS.update(bundle["settings"])
+    _set_constants()
+    ALL_WEBSITES = list(bundle["websites"])
+    WEBSITES = list(bundle["websites"])
+
+
 SETTINGS = _load_toml(SETTINGS_FILE)
 if "llm" not in SETTINGS and "claude" in SETTINGS: # settings.toml of versions before the choice of AI
     SETTINGS["llm"] = SETTINGS.pop("claude")

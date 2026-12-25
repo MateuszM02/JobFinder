@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
-from urllib.parse import quote, unquote, urlsplit
+from urllib.parse import quote
 
 from checkpoint import active_checkpoint
 import configuration as config
@@ -20,6 +20,7 @@ from listing_finder import ListingError, forget_listings, listings_for
 from llm import LLMError
 from schema_cache import all_values, field_columns, first_values, first_values_indexed, index_record
 from timing import Stopwatch
+from utils import norm_url as _norm_url
 
 
 class ScraperError(RuntimeError):
@@ -276,15 +277,6 @@ def fetch_jobs(profile, fetch=fetch_website):
     print(f"[INFO] Offers from all websites: {len(offers)} ({found - len(offers)} duplicates dropped)")
     seen_file().write_text(json.dumps(sorted(given | {_norm_url(o["link"]) for o in offers} - {""}), indent=0), encoding="utf-8")
     return offers
-
-
-def _norm_url(url):
-    """Canonical URL for equality checks across percent-encoding, case, and trailing slashes."""
-    if not isinstance(url, str) or not url.strip():
-        return ""
-    parts = urlsplit(unquote(url.strip()))
-    path = parts.path.rstrip("/")
-    return f"{parts.scheme.lower()}://{parts.netloc.lower()}{path}" + (f"?{parts.query}" if parts.query else "")
 
 
 def record_about(records, offer):

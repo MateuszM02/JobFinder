@@ -9,7 +9,8 @@
 import json
 import re
 
-from criteria_engine import filter_offers, fold_text
+from criteria_engine import filter_offers
+from utils import normalize_job_key_parts
 
 OFFER_PRESELECTION_FIELDS = ("stanowisko", "poziom", "firma", "technologie", "wynagrodzenie", "lokalizacja", "tryb_pracy")
 PRESELECTION_TABLE_HEADER = (
@@ -52,8 +53,7 @@ def deduplicate_offers(offers: list[dict]) -> tuple[list[dict], int]:
     dropped = 0
 
     for offer in offers:
-        company = " ".join(re.findall(r"[\w+#]+", fold_text(offer.get("firma") or "")))
-        title = " ".join(re.findall(r"[\w+#]+", fold_text(offer.get("stanowisko") or "")))
+        company, title = normalize_job_key_parts(offer.get("firma"), offer.get("stanowisko"))
         if not company or not title:
             kept.append(offer)
             continue

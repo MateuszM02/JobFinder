@@ -9,7 +9,6 @@ import os
 from pathlib import Path
 import re
 import shutil
-import tempfile
 import tomllib
 
 from criteria_engine import (
@@ -22,6 +21,7 @@ from criteria_engine import (
     work_mode_problem,
 )
 from settings_spec import SETTINGS_SPEC, list_problems, problem_with
+from utils import atomic_write_text
 from urllib.parse import urlsplit
 
 
@@ -121,18 +121,7 @@ def create_profile(name: str, copy_from: str = "") -> list[str]:
 
 
 def _atomic_write(path: Path, content: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}_", suffix=".tmp", dir=path.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(content)
-        os.replace(tmp_name, path)
-    except Exception:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
+    atomic_write_text(path, content)
 
 
 def _toml_str(value: str) -> str:

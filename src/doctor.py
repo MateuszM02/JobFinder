@@ -94,22 +94,7 @@ def _completion_status() -> tuple[str, str]:
     return "WARN", "shell tab-completions not enabled (re-run install.sh and open a new terminal)"
 
 
-def run_doctor(repo_root: Path = PROJECT_DIR) -> int:
-    """Run read-only environment and configuration checks; return 0 if no failures else 1."""
-    counts = {"OK": 0, "WARN": 0, "FAIL": 0}
-    colors = {"OK": _GREEN, "WARN": _YELLOW, "FAIL": _RED} if _use_color() else {}
-
-    def report(level: str, area: str, detail: str) -> None:
-        counts[level] += 1
-        tag = f"[{level}]"
-        prefix = f"{tag:<6} {area:<12} {detail}"
-        if col := colors.get(level):
-            print(f"{col}{prefix}{_RESET}")
-        else:
-            print(prefix)
-
-    print("doctor: running environment and JobFinder checks")
-
+def _check_environment(repo_root: Path, report) -> None:
     cur = get_app_version_info(repo_root)
     inst = load_installed_version_info()
     mismatch = check_version_mismatch(cur, inst)
@@ -133,37 +118,40 @@ def run_doctor(repo_root: Path = PROJECT_DIR) -> int:
         report("WARN", "uv", "uv not found on PATH (needed by install.sh / install.ps1)")
 
     scraper_exe = shutil.which("intelligent-web-scraper")
-    if scraper_exe:
-        ok, out = _run_probe([scraper_exe, "--version"])
-        ver_line = _first_line(out) or scraper_exe
-        if ok:
-            report("OK", "scraper", f"{ver_line} ({scraper_exe})")
-            doc_ok, doc_out = _run_probe([scraper_exe, "doctor"], timeout=45)
-            lines = [ln.strip() for ln in doc_out.splitlines() if ln.strip()]
-            ai_line = next((ln for ln in lines if "AI:" in ln), "")
-            browser_line = next((ln for ln in lines if "Browser tier:" in ln), "")
-            if ai_line:   # its doctor exits 0 with "[warn] AI: ... is not logged in": judge the line, not the exit code
-                if ai_line.lower().startswith("[ok]"):
-                    report("OK", "ai", ai_line.split("]", 1)[-1].strip())
-                else:
-                    report("FAIL", "ai", ai_line.split("]", 1)[-1].strip() if "]" in ai_line else ai_line)
-            elif doc_ok:
-                report("OK", "ai", "intelligent-web-scraper doctor passed")
-            else:
-                bad_lines = [ln for ln in lines if ln.lower().startswith(("[warn]", "[fail]", "error"))]
-                detail = bad_lines[0] if bad_lines else (lines[-1] if lines else "check failed")
-                report("FAIL", "ai", f"intelligent-web-scraper doctor failed: {detail}")
-            if browser_line:
-                lvl = "OK" if browser_line.lower().startswith("[ok]") else "WARN"
-                report(lvl, "browser", browser_line.split("]", 1)[-1].strip())
-        else:
-            report("FAIL", "scraper", f"intelligent-web-scraper exited with error: {ver_line}")
-            report("FAIL", "ai", "skipped because scraper binary failed")
-    else:
+    if not scraper_exe:
         report("FAIL", "scraper", "intelligent-web-scraper not found on PATH (run install.sh / install.ps1)")
         report("FAIL", "ai", "cannot verify AI provider without intelligent-web-scraper")
+        return
 
-    yd = config_store.your_data_dir()
+    ok, out = _run_probe([scraper_exe, "--version"])
+    ver_line = _first_line(out) or scraper_exe
+    if not ok:
+        report("FAIL", "scraper", f"intelligent-web-scraper exited with error: {ver_line}")
+        report("FAIL", "ai", "skipped because scraper binary failed")
+        return
+
+    report("OK", "scraper", f"{ver_line} ({scraper_exe})")
+    doc_ok, doc_out = _run_probe([scraper_exe, "doctor"], timeout=45)
+    lines = [ln.strip() for ln in doc_out.splitlines() if ln.strip()]
+    ai_line = next((ln for ln in lines if "AI:" in ln), "")
+    browser_line = next((ln for ln in lines if "Browser tier:" in ln), "")
+    if ai_line:
+        if ai_line.lower().startswith("[ok]"):
+            report("OK", "ai", ai_line.split("]", 1)[-1].strip())
+        else:
+            report("FAIL", "ai", ai_line.split("]", 1)[-1].strip() if "]" in ai_line else ai_line)
+    elif doc_ok:
+        report("OK", "ai", "intelligent-web-scraper doctor passed")
+    else:
+        bad_lines = [ln for ln in lines if ln.lower().startswith(("[warn]", "[fail]", "error"))]
+        detail = bad_lines[0] if bad_lines else (lines[-1] if lines else "check failed")
+        report("FAIL", "ai", f"intelligent-web-scraper doctor failed: {detail}")
+    if browser_line:
+        lvl = "OK" if browser_line.lower().startswith("[ok]") else "WARN"
+        report(lvl, "browser", browser_line.split("]", 1)[-1].strip())
+
+
+def _check_configs(yd: Path, report) -> tuple[bool, dict]:
     settings_ok, settings_data, err = _check_toml(yd / "settings.toml", "settings", config_store.validate_settings)
     if settings_ok:
         llm = settings_data.get("llm") or {}
@@ -176,19 +164,19 @@ def run_doctor(repo_root: Path = PROJECT_DIR) -> int:
     else:
         report("FAIL", "settings", err)
 
-    ok, sites_data, err = _check_toml(
+    sites_ok, sites_data, err = _check_toml(
         yd / "websites.toml",
         "websites",
         lambda d: config_store.validate_websites(d.get("websites", []))[1],
     )
-    if ok:
+    if sites_ok:
         sites = config_store.validate_websites(sites_data.get("websites", []))[0]
         report("OK", "websites", f"{len(sites)} board(s): {', '.join(sites)}")
     else:
         report("FAIL", "websites", err)
 
-    ok, profile_data, err = _check_toml(yd / "user_profile.toml", "user_profile", config_store.validate_profile)
-    if ok:
+    prof_ok, profile_data, err = _check_toml(yd / "user_profile.toml", "user_profile", config_store.validate_profile)
+    if prof_ok:
         criteria = normalize_criteria(profile_data)
         mandatory = [k for k, v in criteria.items() if v.get("mode") == "mandatory"]
         report(
@@ -199,7 +187,10 @@ def run_doctor(repo_root: Path = PROJECT_DIR) -> int:
         )
     else:
         report("FAIL", "profile", err)
+    return settings_ok, settings_data if isinstance(settings_data, dict) else {}
 
+
+def _check_storage_and_completions(yd: Path, settings_ok: bool, settings_data: dict, report) -> None:
     cache_file = yd / "schema_cache.json"
     if not cache_file.exists():
         report("OK", "cache", "no schema_cache.json yet (populated on first scrape)")
@@ -215,7 +206,7 @@ def run_doctor(repo_root: Path = PROJECT_DIR) -> int:
 
     from evaluated_cache import CACHE_TTL_DAYS, cache_stats  # noqa: PLC0415
 
-    configured_cache = (settings_data.get("offer_cache_dir") or "") if settings_ok and isinstance(settings_data, dict) else ""
+    configured_cache = (settings_data.get("offer_cache_dir") or "") if settings_ok else ""
     oc = cache_stats(configured_dir=configured_cache)
     if oc["error"]:
         report("FAIL", "offer_cache", f"{oc['path']} is unreadable: {oc['error']}")
@@ -236,5 +227,22 @@ def run_doctor(repo_root: Path = PROJECT_DIR) -> int:
     comp_lvl, comp_detail = _completion_status()
     report(comp_lvl, "completions", comp_detail)
 
+
+def run_doctor(repo_root: Path = PROJECT_DIR) -> int:
+    """Run read-only environment and configuration checks; return 0 if no failures else 1."""
+    counts = {"OK": 0, "WARN": 0, "FAIL": 0}
+    colors = {"OK": _GREEN, "WARN": _YELLOW, "FAIL": _RED} if _use_color() else {}
+
+    def report(level: str, area: str, detail: str) -> None:
+        counts[level] += 1
+        tag = f"[{level}]"
+        prefix = f"{tag:<6} {area:<12} {detail}"
+        print(f"{col}{prefix}{_RESET}" if (col := colors.get(level)) else prefix)
+
+    print("doctor: running environment and JobFinder checks")
+    _check_environment(repo_root, report)
+    yd = config_store.your_data_dir()
+    settings_ok, settings_data = _check_configs(yd, report)
+    _check_storage_and_completions(yd, settings_ok, settings_data, report)
     print(f"doctor: {counts['OK']} ok, {counts['WARN']} warning(s), {counts['FAIL']} failure(s)")
     return 1 if counts["FAIL"] > 0 else 0

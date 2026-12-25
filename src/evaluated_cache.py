@@ -22,7 +22,7 @@ import sys
 import time
 from urllib.parse import unquote, urlsplit
 
-from criteria_engine import fold_text
+from utils import norm_url as _norm_url, normalize_job_key_parts
 
 CACHE_FILENAME = "evaluated_offers.db"
 CACHE_TTL_DAYS = 60
@@ -136,26 +136,11 @@ def cache_db_path(configured_dir: str | None = None, **kwargs) -> Path:
     return cache_dir / CACHE_FILENAME
 
 
-def _fold_words(text: str) -> str:
-    return " ".join(re.findall(r"[\w+#]+", fold_text(text or "")))
-
-
-def _norm_url(url: str) -> str:
-    if not isinstance(url, str) or not url.strip():
-        return ""
-    parts = urlsplit(unquote(url.strip()))
-    if not parts.netloc:
-        return ""
-    path = parts.path.rstrip("/")
-    return f"{parts.scheme.lower()}://{parts.netloc.lower()}{path}" + (f"?{parts.query}" if parts.query else "")
-
-
 def offer_cache_key(offer: dict) -> str:
     """Stable cross-board identity: normalized (company, title), falling back to canonical URL."""
     if not isinstance(offer, dict):
         return ""
-    company = _fold_words(str(offer.get("firma") or ""))
-    title = _fold_words(str(offer.get("stanowisko") or ""))
+    company, title = normalize_job_key_parts(str(offer.get("firma") or ""), str(offer.get("stanowisko") or ""))
     if company and title:
         raw = f"job:{company}\x1f{title}"
         return "job:" + hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]

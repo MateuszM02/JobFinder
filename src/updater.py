@@ -15,7 +15,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import tomllib
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
@@ -133,19 +132,9 @@ def write_installed_version_info(repo_root: Path = PROJECT_DIR) -> dict[str, str
         "installedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     target = installed_meta_path()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=".installed_", suffix=".tmp", dir=target.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(payload, f, indent=2)
-            f.write("\n")
-        os.replace(tmp_name, target)
-    except Exception:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
+    from utils import atomic_write_text  # noqa: PLC0415
+
+    atomic_write_text(target, json.dumps(payload, indent=2) + "\n", prefix=".installed_")
     return payload
 
 
@@ -287,13 +276,7 @@ def show_version(repo_root: Path = PROJECT_DIR) -> int:
 
 
 def _git(git_exe: str, repo_root: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [git_exe, "-C", str(repo_root), *args],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
+    return subprocess.run([git_exe, "-C", str(repo_root), *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
 
 
 def _git_output(res: subprocess.CompletedProcess[str]) -> str:
@@ -392,6 +375,14 @@ def _run_installer(repo_root: Path, force: bool = False) -> bool:
     return res.returncode == 0
 
 
+def _apply_installer_and_record(repo_root: Path, *, force: bool = False, fail_msg: str = "running the installer failed.") -> int:
+    if not _run_installer(repo_root, force=force):
+        print(f"job-finder: error: {fail_msg}", file=sys.stderr)
+        return 1
+    write_installed_version_info(repo_root)
+    return 0
+
+
 def run_update(repo_root: Path = PROJECT_DIR, *, dry_run: bool = False, force: bool = False) -> int:
     """Update JobFinder (and IntelligentWebScraper) from git, matching backup321 update semantics."""
     git_exe = shutil.which("git")
@@ -399,23 +390,15 @@ def run_update(repo_root: Path = PROJECT_DIR, *, dry_run: bool = False, force: b
         print("job-finder: error: git not found. Install git and try again.", file=sys.stderr)
         return 1
     if not (repo_root / ".git").exists():
-        print(
-            f"job-finder: error: {repo_root} is not a git clone; download the latest release or clone from GitHub.",
-            file=sys.stderr,
-        )
+        print(f"job-finder: error: {repo_root} is not a git clone; download the latest release or clone from GitHub.", file=sys.stderr)
         return 1
-
     status = _git(git_exe, repo_root, "status", "--porcelain")
     if status.returncode != 0:
         print(f"job-finder: error: git status failed: {_git_output(status)}", file=sys.stderr)
         return 1
     dirty = bool(status.stdout.strip())
     if dirty and not force:
-        print(
-            f"job-finder: error: local uncommitted changes found in {repo_root}. "
-            "Commit or stash them first, or pass --force to overwrite.",
-            file=sys.stderr,
-        )
+        print(f"job-finder: error: local uncommitted changes found in {repo_root}. Commit or stash them first, or pass --force to overwrite.", file=sys.stderr)
         return 1
 
     cur = get_app_version_info(repo_root)
@@ -424,74 +407,42 @@ def run_update(repo_root: Path = PROJECT_DIR, *, dry_run: bool = False, force: b
     print(f"update: checking {remote}/{branch} for updates...")
     fetch = _git(git_exe, repo_root, "fetch", "--quiet", remote, branch)
     if fetch.returncode != 0:
-        print(
-            f"job-finder: error: could not check for updates from {remote}/{branch} (offline or git error): "
-            f"{_git_output(fetch)}",
-            file=sys.stderr,
-        )
+        print(f"job-finder: error: could not check for updates from {remote}/{branch} (offline or git error): {_git_output(fetch)}", file=sys.stderr)
         return 1
 
     head_sha = _git(git_exe, repo_root, "rev-parse", "HEAD").stdout.strip()
     remote_sha = _git(git_exe, repo_root, "rev-parse", "FETCH_HEAD").stdout.strip()
-    short_head = head_sha[:7] or cur["commit"]
-    short_remote = remote_sha[:7]
+    short_head, short_remote = head_sha[:7] or cur["commit"], remote_sha[:7]
     ahead, behind = _rev_counts(git_exe, repo_root)
-
     scraper_behind, scraper_commits, scraper_warn = _check_scraper_updates(git_exe, repo_root)
     if scraper_warn:
         print(f"[WARNING] {scraper_warn}")
 
     if behind == 0:
         if ahead > 0 and not force:
-            print(
-                f"No need to update — already on newest version "
-                f"(v{cur['version']}, commit {short_head}; {ahead} unpushed local commit(s))."
-            )
+            print(f"No need to update — already on newest version (v{cur['version']}, commit {short_head}; {ahead} unpushed local commit(s)).")
             if scraper_behind > 0:
-                print(
-                    f"[INFO] IntelligentWebScraper has {scraper_behind} upstream update(s); "
-                    "re-run install.sh / install.ps1 to pull it."
-                )
+                print(f"[INFO] IntelligentWebScraper has {scraper_behind} upstream update(s); re-run install.sh / install.ps1 to pull it.")
             return 0
-
         if force and (ahead > 0 or dirty):
             if dry_run:
-                print(
-                    f"dry-run: would reset {repo_root} to {remote}/{branch} ({short_remote}) "
-                    "and run installer"
-                )
+                print(f"dry-run: would reset {repo_root} to {remote}/{branch} ({short_remote}) and run installer")
                 return 0
             print(f"update: resetting to {remote}/{branch} ({short_remote}) (--force)...")
             reset = _git(git_exe, repo_root, "reset", "--hard", "FETCH_HEAD")
             if reset.returncode != 0:
                 print(f"job-finder: error: git reset failed: {_git_output(reset)}", file=sys.stderr)
                 return 1
-            if not _run_installer(repo_root, force=True):
-                print("job-finder: error: update pulled, but re-running the installer failed.", file=sys.stderr)
-                return 1
-            write_installed_version_info(repo_root)
-            return 0
-
+            return _apply_installer_and_record(repo_root, force=True, fail_msg="update pulled, but re-running the installer failed.")
         if scraper_behind > 0:
             if dry_run:
-                print(
-                    f"dry-run: JobFinder is already on newest version (v{cur['version']}, commit {short_head}), "
-                    f"but IntelligentWebScraper has {scraper_behind} update(s):"
-                )
+                print(f"dry-run: JobFinder is already on newest version (v{cur['version']}, commit {short_head}), but IntelligentWebScraper has {scraper_behind} update(s):")
                 if scraper_commits:
                     print(scraper_commits)
                 print("dry-run: would run platform installer to update IntelligentWebScraper (no files changed)")
                 return 0
-            print(
-                f"update: JobFinder is up to date (v{cur['version']}, commit {short_head}); "
-                f"updating IntelligentWebScraper ({scraper_behind} commit(s))..."
-            )
-            if not _run_installer(repo_root, force=force):
-                print("job-finder: error: running the installer failed.", file=sys.stderr)
-                return 1
-            write_installed_version_info(repo_root)
-            return 0
-
+            print(f"update: JobFinder is up to date (v{cur['version']}, commit {short_head}); updating IntelligentWebScraper ({scraper_behind} commit(s))...")
+            return _apply_installer_and_record(repo_root, force=force)
         needs_helper_refresh = bool(inst and check_version_mismatch(cur, inst))
         if force or needs_helper_refresh:
             reason = "refreshing helpers" if not needs_helper_refresh else "refreshing out-of-sync helpers"
@@ -499,21 +450,12 @@ def run_update(repo_root: Path = PROJECT_DIR, *, dry_run: bool = False, force: b
                 print(f"dry-run: already at newest commit v{cur['version']} ({short_head}); would {reason}")
                 return 0
             print(f"update: already at newest commit v{cur['version']} ({short_head}); {reason}...")
-            if not _run_installer(repo_root, force=force):
-                print("job-finder: error: refreshing the installer failed.", file=sys.stderr)
-                return 1
-            write_installed_version_info(repo_root)
-            return 0
-
+            return _apply_installer_and_record(repo_root, force=force, fail_msg="refreshing the installer failed.")
         print(f"No need to update — already on newest version (v{cur['version']}, commit {short_head}).")
         return 0
 
     if ahead > 0 and not force:
-        print(
-            f"job-finder: error: local branch diverged from {remote}/{branch} "
-            f"({ahead} ahead, {behind} behind). Resolve with git or pass --force to reset to remote.",
-            file=sys.stderr,
-        )
+        print(f"job-finder: error: local branch diverged from {remote}/{branch} ({ahead} ahead, {behind} behind). Resolve with git or pass --force to reset to remote.", file=sys.stderr)
         return 1
 
     incoming = _commit_log(git_exe, repo_root, "HEAD..FETCH_HEAD")
@@ -529,26 +471,11 @@ def run_update(repo_root: Path = PROJECT_DIR, *, dry_run: bool = False, force: b
         return 0
 
     print(f"update: applying {behind} update(s) ({short_head} -> {short_remote})...")
-    if force and (ahead > 0 or dirty):
-        apply_res = _git(git_exe, repo_root, "reset", "--hard", "FETCH_HEAD")
-    else:
-        apply_res = _git(git_exe, repo_root, "merge", "--ff-only", "FETCH_HEAD")
+    apply_res = _git(git_exe, repo_root, "reset", "--hard", "FETCH_HEAD") if (force and (ahead > 0 or dirty)) else _git(git_exe, repo_root, "merge", "--ff-only", "FETCH_HEAD")
     if apply_res.returncode != 0:
         print(f"job-finder: error: failed to apply git update: {_git_output(apply_res)}", file=sys.stderr)
         return 1
-
     new_ver = get_app_version_info(repo_root)
-    print(
-        f"update: updated repository from v{cur['version']} ({short_head}) "
-        f"to v{new_ver['version']} ({new_ver['commit'] or short_remote})"
-    )
+    print(f"update: updated repository from v{cur['version']} ({short_head}) to v{new_ver['version']} ({new_ver['commit'] or short_remote})")
     _print_release_notes(git_exe, repo_root, cur["version"], short_head, new_ver)
-    if not _run_installer(repo_root, force=force):
-        print(
-            f"job-finder: error: updated files to v{new_ver['version']} ({new_ver['commit'] or short_remote}), "
-            "but installer failed. Re-run install.sh / install.ps1 manually.",
-            file=sys.stderr,
-        )
-        return 1
-    write_installed_version_info(repo_root)
-    return 0
+    return _apply_installer_and_record(repo_root, force=force, fail_msg=f"updated files to v{new_ver['version']} ({new_ver['commit'] or short_remote}), but installer failed. Re-run install.sh / install.ps1 manually.")

@@ -14,6 +14,10 @@ FoundJobs/
 # Local or custom SQLite evaluated-offer cache files (never committed)
 *evaluated_offers.db*
 
+# Secrets / local environment files
+.env
+.env.*
+
 # Caches of tools (ruff: linter) and uv's lock file (JobFinder has no dependencies to lock)
 .ruff_cache/
 uv.lock
