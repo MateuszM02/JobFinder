@@ -19,6 +19,7 @@ A field can have several columns: the first one with a value is used (all of the
 the description). Columns of numbered lists ("jobLocation[0]...", "jobLocation[1]...") count as one,
 "jobLocation[]...".
 """
+from functools import lru_cache
 import json
 import os
 import re
@@ -71,16 +72,53 @@ means (e.g. "remote" for the work mode), never ids, logos or dates, and links on
 """
 
 CACHE_LOCK = threading.RLock() # offer pages are read in parallel: one question per website at a time
+_INDEX_RE = re.compile(r"\[\d+\]")
+_CACHE_MEM: dict[str, object] = {"key": None, "data": {}}
 
 
+@lru_cache(maxsize=4096)
 def column_name(name):
     """The column with list positions left out: "jobLocation[2].city" -> "jobLocation[].city"."""
-    return re.sub(r"\[\d+\]", "[]", name)
+    return _INDEX_RE.sub("[]", name)
 
 
 def columns_of(records):
     """Every column of these records (list positions left out), in order of appearance; not "url"."""
     return list(dict.fromkeys(column_name(name) for record in records for name in record if name != "url"))
+
+
+def _extract_value_text(column, value):
+    if value is None or value == "" or value is False:
+        return None
+    if value is True:
+        return column.rsplit(".", 1)[-1]
+    if isinstance(value, (int, float)):
+        return str(value)
+    if isinstance(value, str):
+        text = value.strip()
+        return text or None
+    return None
+
+
+def index_record(record):
+    """Index a record once by normalized column path (without []) for O(1) field extraction."""
+    indexed = {}
+    for name, value in record.items():
+        if value is None or value == "" or value is False:
+            continue
+        norm = column_name(name).replace("[]", "")
+        indexed.setdefault(norm, []).append(value)
+    return indexed
+
+
+def _values_from_index(indexed, column):
+    found = []
+    wanted = column.replace("[]", "")
+    for value in indexed.get(wanted, ()):
+        text = _extract_value_text(column, value)
+        if text and text not in found:
+            found.append(text)
+    return found
 
 
 def column_values(record, column):
@@ -89,16 +127,9 @@ def column_values(record, column):
     the same column: "offers.url" also reads "offers[0].url" (pracuj.pl: an offer in several cities)."""
     found, wanted = [], column.replace("[]", "")
     for name, value in record.items():
-        if column_name(name).replace("[]", "") != wanted or value is None or value == "" or value is False:
+        if column_name(name).replace("[]", "") != wanted:
             continue
-        if value is True:
-            text = column.rsplit(".", 1)[-1]
-        elif isinstance(value, (int, float)):
-            text = str(value)
-        elif isinstance(value, str):
-            text = value.strip()
-        else:
-            continue
+        text = _extract_value_text(column, value)
         if text and text not in found:
             found.append(text)
     return found
@@ -113,12 +144,37 @@ def all_values(record, columns):
     return list(dict.fromkeys(v for c in columns for v in column_values(record, c)))
 
 
+def first_values_indexed(indexed, columns):
+    for c in columns:
+        vals = _values_from_index(indexed, c)
+        if vals:
+            return vals
+    return []
+
+
+def all_values_indexed(indexed, columns):
+    return list(dict.fromkeys(v for c in columns for v in _values_from_index(indexed, c)))
+
+
 def load_cache():
-    if not SCHEMA_CACHE_FILE.exists():
+    try:
+        st = SCHEMA_CACHE_FILE.stat()
+    except FileNotFoundError:
+        _CACHE_MEM["key"] = None
+        _CACHE_MEM["data"] = {}
         return {}
+    except OSError as e:
+        print(f"[WARNING] {SCHEMA_CACHE_FILE} can't be read ({e}); the websites' columns will be learned again.")
+        return {}
+    cache_key = (str(SCHEMA_CACHE_FILE), st.st_mtime_ns, st.st_size)
+    if _CACHE_MEM["key"] == cache_key and isinstance(_CACHE_MEM["data"], dict):
+        return _CACHE_MEM["data"]
     try:
         cache = json.loads(SCHEMA_CACHE_FILE.read_text(encoding="utf-8"))
-        return cache if isinstance(cache, dict) else {}
+        data = cache if isinstance(cache, dict) else {}
+        _CACHE_MEM["key"] = cache_key
+        _CACHE_MEM["data"] = data
+        return data
     except (OSError, json.JSONDecodeError) as e:
         print(f"[WARNING] {SCHEMA_CACHE_FILE} can't be read ({e}); the websites' columns will be learned again.")
         return {}
@@ -138,26 +194,49 @@ def save_cache(cache):
         except OSError:
             pass
         raise
+    try:
+        st = SCHEMA_CACHE_FILE.stat()
+        _CACHE_MEM["key"] = (str(SCHEMA_CACHE_FILE), st.st_mtime_ns, st.st_size)
+        _CACHE_MEM["data"] = cache
+    except OSError:
+        _CACHE_MEM["key"] = None
+
+
+def _collect_samples(records, columns, limit=3):
+    """Single-pass O(R * K) sample collector with early exit once every requested column is filled."""
+    wanted = set(columns)
+    buckets = {col: [] for col in columns}
+    remaining = set(wanted)
+    for record in records:
+        if not remaining:
+            break
+        for name, value in record.items():
+            if value in (None, ""):
+                continue
+            col = column_name(name)
+            if col not in remaining:
+                continue
+            bucket = buckets[col]
+            text = json.dumps(value, ensure_ascii=False) if not isinstance(value, str) else json.dumps(value[:80], ensure_ascii=False)
+            if text not in bucket:
+                bucket.append(text)
+                if len(bucket) >= limit:
+                    remaining.discard(col)
+    return {col: (" | ".join(buckets[col]) or "(empty)") for col in columns}
 
 
 def _samples(records, column, limit=3):
-    seen = []
-    for record in records:
-        for name, value in record.items():
-            if column_name(name) == column and value not in (None, "") and len(seen) < limit:
-                text = json.dumps(value, ensure_ascii=False) if not isinstance(value, str) else json.dumps(value[:80], ensure_ascii=False)
-                if text not in seen:
-                    seen.append(text)
-    return " | ".join(seen) or "(empty)"
+    return _collect_samples(records, [column], limit=limit)[column]
 
 
 def ask_ai(kind, records):
     """{field: [columns]} for these records' columns, as the AI matches them. Raises LLMError."""
     fields = PAGE_FIELDS[kind]
     columns = columns_of(records)
+    samples = _collect_samples(records, columns, limit=3)
     stdin_text = INSTRUCTIONS.format(
         fields="\n".join(f"- {field}: {meaning}" for field, meaning in fields.items()),
-        columns="\n".join(f"- {column}: {_samples(records, column)}" for column in columns),
+        columns="\n".join(f"- {column}: {samples[column]}" for column in columns),
     )
     reply, usage = run_llm(PRESELECTION_MODEL, stdin_text)
     answer = extract_json(reply)

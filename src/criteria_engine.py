@@ -10,6 +10,8 @@ Every user criterion supports two modes:
 Existing YourData/user_profile.toml files without a [criteria] section default to
 mode="preference" on all core fields for 100% backwards compatibility.
 """
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 import re
 import unicodedata
@@ -144,7 +146,7 @@ CURRENCY_TO_PLN = {
 }
 
 
-def fold_text(text: str) -> str:
+def fold_text(text: object) -> str:
     """Lowercase and strip diacritics (including Polish ł -> l) for reliable matching."""
     if not isinstance(text, str):
         return ""
@@ -152,6 +154,45 @@ def fold_text(text: str) -> str:
     s = unicodedata.normalize("NFKD", s)
     s = "".join(ch for ch in s if not unicodedata.combining(ch))
     return s.lower().strip()
+
+
+_SENIORITY_RE = {k: tuple(re.compile(p) for p in pats) for k, pats in SENIORITY_PATTERNS.items()}
+_WORK_MODE_RE = {k: tuple(re.compile(p) for p in pats) for k, pats in WORK_MODE_PATTERNS.items()}
+_CONTRACT_RE = {k: tuple(re.compile(p) for p in pats) for k, pats in CONTRACT_PATTERNS.items()}
+_CURRENCY_RE = {
+    cur: (None if cur == "$" else re.compile(rf"\b{re.escape(cur)}\b"))
+    for cur in CURRENCY_TO_PLN
+}
+_HOURLY_RE = re.compile(r"(/\s*(h|hr|hour|godz)\b|\b(pln|zl|eur|usd)\s*/\s*(h|godz)\b|\bgodz\w*|\bper\s+hour\b)")
+_YEARLY_RE = re.compile(r"(/\s*(y|yr|year|rok|rocznie)\b|\bper\s+year\b|\bannual\w*)")
+_K_TOKEN_RE = re.compile(r"(?<![\w.])(\d+(?:[.,]\d+)?)\s*k\b")
+_NUM_TOKEN_RE = re.compile(r"(?<!\d)(\d{1,3}(?:[\s\u00a0.,]\d{3})+|\d+)(?:[.,](\d{1,2}))?(?!\d)")
+_NON_DIGIT_RE = re.compile(r"\D")
+_CITY_TOK_RE = re.compile(r"[a-z]+")
+_ROLE_TOK_RE = re.compile(r"[a-z0-9#+]+")
+_PREF_KW_RE = re.compile(r"[a-z0-9]+")
+_TECH_SPLIT_RE = re.compile(r"[|,]")
+_TECH_CANONICAL = {alias: key for key, aliases in TECH_ALIASES.items() for alias in aliases}
+_TECH_CANONICAL.update({key: key for key in TECH_ALIASES})
+_TECH_PATTERNS = {
+    alias: re.compile(rf"(?<![a-z0-9]){re.escape(alias)}(?![a-z0-9])")
+    for aliases in TECH_ALIASES.values()
+    for alias in aliases
+}
+_GENERIC_ROLE_WORDS = frozenset({"developer", "dev", "engineer", "programista", "programmer", "inzynier", "software"})
+_NON_CITY_WORDS = frozenset({"zdalnie", "remote", "hybrydowo", "hybrid", "stacjonarnie", "office", "biuro", "lub", "oraz", "praca", "city"})
+
+
+def _get_dict(mapping: dict, key: str) -> dict:
+    val = mapping.get(key)
+    return val if isinstance(val, dict) else {}
+
+
+def _word_re(token: str) -> re.Pattern[str]:
+    cached = _TECH_PATTERNS.get(token)
+    if cached is not None:
+        return cached
+    return re.compile(rf"(?<![a-z0-9]){re.escape(token)}(?![a-z0-9])")
 
 
 def normalize_criteria(profile: dict) -> dict:
@@ -176,11 +217,11 @@ def normalize_criteria(profile: dict) -> dict:
         excluded_companies = []
         min_salary_pln = 0
     """
-    raw = profile.get("criteria") if isinstance(profile.get("criteria"), dict) else {}
-    filters = profile.get("search_filters") if isinstance(profile.get("search_filters"), dict) else {}
+    raw = _get_dict(profile, "criteria")
+    filters = _get_dict(profile, "search_filters")
     normalized = {}
     for name in ALL_CRITERIA:
-        entry = raw.get(name) if isinstance(raw.get(name), dict) else {}
+        entry = _get_dict(raw, name)
         default_mode = "mandatory" if name in ("excluded_keywords", "excluded_companies") and _has_list(filters.get(name)) else "preference"
         mode = entry.get("mode", default_mode)
         if mode not in VALID_MODES:
@@ -259,22 +300,14 @@ def extract_seniority(text: str) -> set[str]:
     folded = fold_text(text)
     if not folded:
         return set()
-    found = set()
-    for level, patterns in SENIORITY_PATTERNS.items():
-        if any(re.search(pat, folded) for pat in patterns):
-            found.add(level)
-    return found
+    return {level for level, regexes in _SENIORITY_RE.items() if any(rx.search(folded) for rx in regexes)}
 
 
 def extract_work_modes(text: str) -> set[str]:
     folded = fold_text(text)
     if not folded:
         return set()
-    found = set()
-    for mode, patterns in WORK_MODE_PATTERNS.items():
-        if any(re.search(pat, folded) for pat in patterns):
-            found.add(mode)
-    return found
+    return {mode for mode, regexes in _WORK_MODE_RE.items() if any(rx.search(folded) for rx in regexes)}
 
 
 WORK_MODES = ("remote", "hybrid", "office")   # what a profile's tryb_pracy picks from ("office" = onsite)
@@ -302,11 +335,7 @@ def extract_contract_types(text: str) -> set[str]:
     folded = fold_text(text)
     if not folded:
         return set()
-    found = set()
-    for ctype, patterns in CONTRACT_PATTERNS.items():
-        if any(re.search(pat, folded) for pat in patterns):
-            found.add(ctype)
-    return found
+    return {ctype for ctype, regexes in _CONTRACT_RE.items() if any(rx.search(folded) for rx in regexes)}
 
 
 def parse_salary_pln_range(text: str) -> tuple[float, float] | None:
@@ -322,37 +351,29 @@ def parse_salary_pln_range(text: str) -> tuple[float, float] | None:
     if not folded:
         return None
 
-    hourly = bool(re.search(r"(/\s*(h|hr|hour|godz)\b|\b(pln|zl|eur|usd)\s*/\s*(h|godz)\b|\bgodz\w*|\bper\s+hour\b)", folded))
-    yearly = bool(re.search(r"(/\s*(y|yr|year|rok|rocznie)\b|\bper\s+year\b|\bannual\w*)", folded))
+    hourly = bool(_HOURLY_RE.search(folded))
+    yearly = bool(_YEARLY_RE.search(folded))
 
     rate = 1.0
     for cur, mult in CURRENCY_TO_PLN.items():
-        if cur == "$":
+        rx = _CURRENCY_RE[cur]
+        if rx is None:
             if "$" in folded:
                 rate = mult
                 break
-        elif re.search(rf"\b{re.escape(cur)}\b", folded):
+        elif rx.search(folded):
             rate = mult
             break
 
-    values = []
-    # Match "10k", "8.5k", "8,5k"
-    for m in re.finditer(r"(?<![\w.])(\d+(?:[.,]\d+)?)\s*k\b", folded):
-        num = float(m.group(1).replace(",", ".")) * 1000.0
-        values.append(num)
-
-    # Remove already matched k-tokens before scanning plain numbers
-    cleaned = re.sub(r"(?<![\w.])\d+(?:[.,]\d+)?\s*k\b", " ", folded)
-    # Match thousand-separated numbers like "10 000", "10.000", "10,000" (ignoring ",00" decimals)
-    for m in re.finditer(r"(?<!\d)(\d{1,3}(?:[\s\u00a0.,]\d{3})+|\d+)(?:[.,](\d{1,2}))?(?!\d)", cleaned):
-        whole = int(re.sub(r"\D", "", m.group(1)))
-        # Skip tiny numbers like "2" (e.g. "b2b", "2 dni") unless hourly
+    values = [float(m.group(1).replace(",", ".")) * 1000.0 for m in _K_TOKEN_RE.finditer(folded)]
+    cleaned = _K_TOKEN_RE.sub(" ", folded)
+    for m in _NUM_TOKEN_RE.finditer(cleaned):
+        whole = int(_NON_DIGIT_RE.sub("", m.group(1)))
         if hourly:
             if 15 <= whole <= 2000:
                 values.append(float(whole))
-        else:
-            if whole >= 500:
-                values.append(float(whole))
+        elif whole >= 500:
+            values.append(float(whole))
 
     if not values:
         return None
@@ -372,11 +393,10 @@ def _city_stems(text: str) -> set[str]:
     if not folded:
         return set()
     stems = set()
-    tokens = re.findall(r"[a-z]+", folded)
-    for tok in tokens:
+    for tok in _CITY_TOK_RE.findall(folded):
         if tok in POLISH_CITY_STEMS:
             stems.add(POLISH_CITY_STEMS[tok])
-        elif len(tok) >= 4 and tok not in ("zdalnie", "remote", "hybrydowo", "hybrid", "stacjonarnie", "office", "biuro", "lub", "oraz", "praca", "city"):
+        elif len(tok) >= 4 and tok not in _NON_CITY_WORDS:
             stems.add(tok)
     return stems
 
@@ -385,17 +405,13 @@ def _tech_matches(wanted_tech: str, offer_techs_folded: list[str], offer_text_fo
     w = fold_text(wanted_tech)
     if not w:
         return False
-    canonical = None
-    for key, aliases in TECH_ALIASES.items():
-        if w == key or w in aliases:
-            canonical = key
-            break
+    canonical = _TECH_CANONICAL.get(w)
     candidates = TECH_ALIASES[canonical] if canonical else (w,)
     for cand in candidates:
-        pat = rf"(?<![a-z0-9]){re.escape(cand)}(?![a-z0-9])"
-        if any(cand == t or re.search(pat, t) for t in offer_techs_folded):
+        pat = _word_re(cand)
+        if any(cand == t or pat.search(t) for t in offer_techs_folded):
             return True
-        if offer_text_folded and re.search(pat, offer_text_folded):
+        if offer_text_folded and pat.search(offer_text_folded):
             return True
     return False
 
@@ -432,336 +448,421 @@ class FilterReport:
     rejection_counts: dict[str, int]
 
 
-def _eval_stanowisko(offer: dict, profile: dict, cfg: dict) -> CriterionDecision:
-    wanted = (profile.get("stanowisko") or "").strip()
-    if not wanted:
+def _missing_decision(criterion: str, cfg: dict, reason: str | None = None) -> CriterionDecision:
+    if cfg["mode"] == "mandatory":
+        return CriterionDecision(criterion, "mandatory", "missing_rejected", 0.0, cfg["weight"], reason or f"{criterion}: missing value")
+    return CriterionDecision(criterion, "preference", "missing_llm", None, cfg["weight"], f"{criterion}: missing -> LLM decides")
+
+
+def _tech_list(raw_techs) -> list[str]:
+    if isinstance(raw_techs, list):
+        return [t.strip() for t in raw_techs if isinstance(t, str) and t.strip()]
+    if isinstance(raw_techs, str) and raw_techs.strip():
+        return [t.strip() for t in _TECH_SPLIT_RE.split(raw_techs) if t.strip()]
+    return []
+
+
+class _OfferView:
+    """Lazy per-offer folded field cache so each offer field is normalized at most once across 11 evaluators."""
+
+    __slots__ = ("offer", "_title_f", "_company_f", "_techs", "_techs_f", "_tech_str", "_blob", "_loc_modes")
+
+    def __init__(self, offer: dict):
+        self.offer = offer
+        self._title_f: str | None = None
+        self._company_f: str | None = None
+        self._techs: list[str] | None = None
+        self._techs_f: list[str] | None = None
+        self._tech_str: str | None = None
+        self._blob: str | None = None
+        self._loc_modes: set[str] | None = None
+
+    @property
+    def title_f(self) -> str:
+        if self._title_f is None:
+            self._title_f = fold_text(self.offer.get("stanowisko") or "")
+        return self._title_f
+
+    @property
+    def company_f(self) -> str:
+        if self._company_f is None:
+            self._company_f = fold_text((self.offer.get("firma") or "").strip())
+        return self._company_f
+
+    @property
+    def techs(self) -> list[str]:
+        if self._techs is None:
+            self._techs = _tech_list(self.offer.get("technologie"))
+        return self._techs
+
+    @property
+    def techs_f(self) -> list[str]:
+        if self._techs_f is None:
+            self._techs_f = [fold_text(t) for t in self.techs]
+        return self._techs_f
+
+    @property
+    def tech_str(self) -> str:
+        if self._tech_str is None:
+            self._tech_str = " ".join(self.techs)
+        return self._tech_str
+
+    @property
+    def blob(self) -> str:
+        if self._blob is None:
+            o = self.offer
+            parts = [
+                o.get("stanowisko") or "",
+                o.get("firma") or "",
+                self.tech_str,
+                o.get("wynagrodzenie") or "",
+                o.get("lokalizacja") or "",
+                o.get("tryb_pracy") or "",
+                o.get("opis") or "",
+            ]
+            self._blob = fold_text(" ".join(p for p in parts if isinstance(p, str) and p.strip()))
+        return self._blob
+
+
+class _CompiledProfile:
+    """Pre-parsed and pre-compiled profile rules reused across every offer in filter_offers()."""
+
+    def __init__(self, profile: dict, criteria: dict | None = None):
+        self.profile = profile
+        self.criteria = criteria if criteria is not None else normalize_criteria(profile)
+        filters = _get_dict(profile, "search_filters")
+
+        # stanowisko
+        self.wanted_role = (profile.get("stanowisko") or "").strip()
+        wanted_role_f = fold_text(self.wanted_role)
+        self.wanted_role_levels = extract_seniority(self.wanted_role)
+        self.expanded_role_levels = set(self.wanted_role_levels)
+        if "junior" in self.expanded_role_levels:
+            self.expanded_role_levels.add("intern")
+        self.role_tokens = [t for t in _ROLE_TOK_RE.findall(wanted_role_f) if t not in ROLE_STOPWORDS and len(t) >= 2]
+        self.role_token_specs = [
+            (tok, tok not in _GENERIC_ROLE_WORDS, tuple(_word_re(s) for s in ROLE_SYNONYMS.get(tok, (tok,))))
+            for tok in self.role_tokens
+        ]
+        self.specific_role_count = sum(1 for _, is_spec, _ in self.role_token_specs if is_spec)
+
+        # technologie
+        self.wanted_techs = [t.strip() for t in (profile.get("technologie") or []) if isinstance(t, str) and t.strip()]
+        self.tech_specs = []
+        for t in self.wanted_techs:
+            w = fold_text(t)
+            if not w:
+                continue
+            canon = _TECH_CANONICAL.get(w)
+            cands = TECH_ALIASES[canon] if canon else (w,)
+            self.tech_specs.append((t, tuple((c, _word_re(c)) for c in cands)))
+
+        # wynagrodzenie
+        explicit_min = filters.get("min_salary_pln")
+        if isinstance(explicit_min, (int, float)) and not isinstance(explicit_min, bool) and explicit_min > 0:
+            self.min_salary_pln: float | None = float(explicit_min)
+        else:
+            parsed = parse_salary_pln_range((profile.get("wynagrodzenie") or "").strip())
+            self.min_salary_pln = parsed[0] if parsed else None
+
+        # lokalizacja & tryb_pracy
+        self.wanted_loc = (profile.get("lokalizacja") or "").strip()
+        self.wanted_city_stems = _city_stems(self.wanted_loc)
+        self.allowed_modes = {"onsite" if m == "office" else m for m in profile_work_modes(profile.get("tryb_pracy"))}
+
+        # preferencje
+        self.wanted_prefs = (profile.get("preferencje") or "").strip()
+        self.pref_keywords = [
+            w for w in _PREF_KW_RE.findall(fold_text(self.wanted_prefs))
+            if len(w) >= 4 and w not in ("praca", "osob", "dla", "bez", "oraz", "jest")
+        ]
+
+        # extra filters
+        self.wanted_seniority = [
+            s for s in (fold_text(x) for x in (filters.get("seniority") or []) if isinstance(x, str) and x.strip())
+            if s in SENIORITY_ORDER
+        ]
+        self.wanted_seniority_set = set(self.wanted_seniority)
+        self.wanted_contracts = [
+            c for c in (fold_text(x) for x in (filters.get("contract_types") or []) if isinstance(x, str) and x.strip())
+            if c in CONTRACT_PATTERNS
+        ]
+        self.wanted_contracts_set = set(self.wanted_contracts)
+        self.required_keywords = [
+            (k.strip(), fold_text(k.strip()))
+            for k in (filters.get("required_keywords") or []) if isinstance(k, str) and k.strip()
+        ]
+        self.excluded_keywords = [
+            (k.strip(), _word_re(fold_text(k.strip())))
+            for k in (filters.get("excluded_keywords") or []) if isinstance(k, str) and k.strip()
+        ]
+        self.excluded_companies = [
+            (c.strip(), fold_text(c.strip()))
+            for c in (filters.get("excluded_companies") or []) if isinstance(c, str) and c.strip()
+        ]
+
+
+def _eval_stanowisko(offer: dict, profile: dict, cfg: dict, *, _cp: _CompiledProfile | None = None, _ov: _OfferView | None = None) -> CriterionDecision:
+    cp = _cp or _CompiledProfile(profile)
+    if not cp.wanted_role:
         return CriterionDecision("stanowisko", cfg["mode"], "skipped", None, cfg["weight"], "no target role configured")
 
     raw_title = (offer.get("stanowisko") or "").strip()
     if not raw_title:
-        if cfg["mode"] == "mandatory":
-            return CriterionDecision("stanowisko", "mandatory", "missing_rejected", 0.0, cfg["weight"], "stanowisko: missing value")
-        return CriterionDecision("stanowisko", "preference", "missing_llm", None, cfg["weight"], "stanowisko: missing -> LLM decides")
+        return _missing_decision("stanowisko", cfg)
 
-    wanted_folded = fold_text(wanted)
-    title_folded = fold_text(raw_title)
-    offer_tech_str = " ".join(offer.get("technologie") or []) if isinstance(offer.get("technologie"), list) else str(offer.get("technologie") or "")
-    combined_folded = f"{title_folded} {fold_text(offer_tech_str)}"
+    ov = _ov or _OfferView(offer)
+    title_folded = ov.title_f
+    combined_folded = f"{title_folded} {fold_text(ov.tech_str)}"
 
-    # Check explicit seniority conflict when role specifies seniority
-    wanted_levels = extract_seniority(wanted)
     offer_levels = extract_seniority(raw_title)
-    if wanted_levels and offer_levels and not (wanted_levels & offer_levels):
-        # Allow intern <-> junior overlap when user is junior and offer is intern/junior or vice versa
-        expanded_wanted = set(wanted_levels)
-        if "junior" in expanded_wanted:
-            expanded_wanted.add("intern")
-        if not (expanded_wanted & offer_levels):
+    if cp.wanted_role_levels and offer_levels and not (cp.wanted_role_levels & offer_levels):
+        if not (cp.expanded_role_levels & offer_levels):
             return CriterionDecision(
                 "stanowisko", cfg["mode"], "fail", 0.0, cfg["weight"],
-                f"stanowisko: seniority mismatch (want {sorted(wanted_levels)}, got {sorted(offer_levels)} in {raw_title!r})",
+                f"stanowisko: seniority mismatch (want {sorted(cp.wanted_role_levels)}, got {sorted(offer_levels)} in {raw_title!r})",
             )
 
-    tokens = [t for t in re.findall(r"[a-z0-9#+]+", wanted_folded) if t not in ROLE_STOPWORDS and len(t) >= 2]
-    if not tokens:
+    if not cp.role_token_specs:
         matched = True
         ratio = 1.0
     else:
         title_hits = 0
         combined_hits = 0
-        generic_role_words = {"developer", "dev", "engineer", "programista", "programmer", "inzynier", "software"}
-        specific_tokens = [t for t in tokens if t not in generic_role_words]
         specific_hits = 0
-        for tok in tokens:
-            syns = ROLE_SYNONYMS.get(tok, (tok,))
-            in_title = any(re.search(rf"(?<![a-z0-9]){re.escape(s)}(?![a-z0-9])", title_folded) for s in syns)
-            in_combined = in_title or any(re.search(rf"(?<![a-z0-9]){re.escape(s)}(?![a-z0-9])", combined_folded) for s in syns)
+        for _, is_spec, regexes in cp.role_token_specs:
+            in_title = any(rx.search(title_folded) for rx in regexes)
+            in_combined = in_title or any(rx.search(combined_folded) for rx in regexes)
             if in_title:
                 title_hits += 1
             if in_combined:
                 combined_hits += 1
-                if tok in specific_tokens:
+                if is_spec:
                     specific_hits += 1
-        # Require at least one token to appear in the job title itself (prevents e.g. "ML Researcher"
-        # with Python in skills from matching "Python Developer"), and if specific domain/tech tokens
-        # exist in the target role, require at least one specific token in title+skills.
-        if specific_tokens:
+        if cp.specific_role_count:
             matched = title_hits >= 1 and specific_hits >= 1
-            ratio = (0.5 * (specific_hits / len(specific_tokens))) + (0.5 * (combined_hits / len(tokens)))
+            ratio = (0.5 * (specific_hits / cp.specific_role_count)) + (0.5 * (combined_hits / len(cp.role_token_specs)))
         else:
             matched = title_hits >= 1
-            ratio = title_hits / len(tokens)
+            ratio = title_hits / len(cp.role_token_specs)
 
     if matched:
         return CriterionDecision("stanowisko", cfg["mode"], "pass", round(ratio, 3), cfg["weight"], f"stanowisko matched ({raw_title})")
     return CriterionDecision(
         "stanowisko", cfg["mode"], "fail", 0.0, cfg["weight"],
-        f"stanowisko: {raw_title!r} does not match {wanted!r}",
+        f"stanowisko: {raw_title!r} does not match {cp.wanted_role!r}",
     )
 
 
-def _eval_technologie(offer: dict, profile: dict, cfg: dict) -> CriterionDecision:
-    wanted = [t.strip() for t in (profile.get("technologie") or []) if isinstance(t, str) and t.strip()]
-    if not wanted:
+def _eval_technologie(offer: dict, profile: dict, cfg: dict, *, _cp: _CompiledProfile | None = None, _ov: _OfferView | None = None) -> CriterionDecision:
+    cp = _cp or _CompiledProfile(profile)
+    if not cp.wanted_techs:
         return CriterionDecision("technologie", cfg["mode"], "skipped", None, cfg["weight"], "no target technologies configured")
 
-    raw_techs = offer.get("technologie")
-    if isinstance(raw_techs, list):
-        offer_techs = [t.strip() for t in raw_techs if isinstance(t, str) and t.strip()]
-    elif isinstance(raw_techs, str) and raw_techs.strip():
-        offer_techs = [t.strip() for t in re.split(r"[|,]", raw_techs) if t.strip()]
-    else:
-        offer_techs = []
+    ov = _ov or _OfferView(offer)
+    if not ov.techs:
+        return _missing_decision("technologie", cfg)
 
-    if not offer_techs:
-        if cfg["mode"] == "mandatory":
-            return CriterionDecision("technologie", "mandatory", "missing_rejected", 0.0, cfg["weight"], "technologie: missing value")
-        return CriterionDecision("technologie", "preference", "missing_llm", None, cfg["weight"], "technologie: missing -> LLM decides")
-
-    offer_techs_folded = [fold_text(t) for t in offer_techs]
-    title_folded = fold_text(offer.get("stanowisko") or "")
-    matched = [t for t in wanted if _tech_matches(t, offer_techs_folded, title_folded)]
-    ratio = len(matched) / len(wanted)
+    offer_techs_folded = ov.techs_f
+    title_folded = ov.title_f
+    matched = [
+        name for name, cands in cp.tech_specs
+        if any(
+            any(c == t or rx.search(t) for t in offer_techs_folded) or (title_folded and rx.search(title_folded))
+            for c, rx in cands
+        )
+    ]
+    ratio = len(matched) / len(cp.wanted_techs)
 
     match_mode = cfg.get("match_mode", "any")
     if match_mode == "all":
-        required = len(wanted)
+        required = len(cp.wanted_techs)
     elif match_mode == "min":
-        required = min(cfg.get("min_match", 1), len(wanted))
+        required = min(cfg.get("min_match", 1), len(cp.wanted_techs))
     else:
         required = 1
 
     if len(matched) >= required:
         return CriterionDecision(
             "technologie", cfg["mode"], "pass", round(ratio, 3), cfg["weight"],
-            f"technologie matched {len(matched)}/{len(wanted)} ({', '.join(matched)})",
+            f"technologie matched {len(matched)}/{len(cp.wanted_techs)} ({', '.join(matched)})",
         )
     return CriterionDecision(
         "technologie", cfg["mode"], "fail", round(ratio, 3), cfg["weight"],
-        f"technologie: matched {len(matched)}/{len(wanted)} (need >= {required} of {', '.join(wanted)})",
+        f"technologie: matched {len(matched)}/{len(cp.wanted_techs)} (need >= {required} of {', '.join(cp.wanted_techs)})",
     )
 
 
-def _eval_wynagrodzenie(offer: dict, profile: dict, cfg: dict) -> CriterionDecision:
-    filters = profile.get("search_filters") if isinstance(profile.get("search_filters"), dict) else {}
-    explicit_min = filters.get("min_salary_pln")
-    wanted_text = (profile.get("wynagrodzenie") or "").strip()
-
-    if isinstance(explicit_min, (int, float)) and not isinstance(explicit_min, bool) and explicit_min > 0:
-        min_expected = float(explicit_min)
-    else:
-        parsed_wanted = parse_salary_pln_range(wanted_text)
-        min_expected = parsed_wanted[0] if parsed_wanted else None
-
-    if min_expected is None:
+def _eval_wynagrodzenie(offer: dict, profile: dict, cfg: dict, *, _cp: _CompiledProfile | None = None, _ov: _OfferView | None = None) -> CriterionDecision:
+    cp = _cp or _CompiledProfile(profile)
+    if cp.min_salary_pln is None:
         return CriterionDecision("wynagrodzenie", cfg["mode"], "skipped", None, cfg["weight"], "no numeric salary expectation configured")
 
     raw_salary = (offer.get("wynagrodzenie") or "").strip()
     parsed_offer = parse_salary_pln_range(raw_salary)
     if not raw_salary or parsed_offer is None:
-        if cfg["mode"] == "mandatory":
-            return CriterionDecision("wynagrodzenie", "mandatory", "missing_rejected", 0.0, cfg["weight"], "wynagrodzenie: missing value")
-        return CriterionDecision("wynagrodzenie", "preference", "missing_llm", None, cfg["weight"], "wynagrodzenie: missing -> LLM decides")
+        return _missing_decision("wynagrodzenie", cfg)
 
     offer_min, offer_max = parsed_offer
-    if offer_max >= min_expected:
-        ratio = 1.0 if offer_min >= min_expected else max(0.6, round(offer_min / min_expected, 3))
+    if offer_max >= cp.min_salary_pln:
+        ratio = 1.0 if offer_min >= cp.min_salary_pln else max(0.6, round(offer_min / cp.min_salary_pln, 3))
         return CriterionDecision(
             "wynagrodzenie", cfg["mode"], "pass", ratio, cfg["weight"],
-            f"wynagrodzenie: {raw_salary} meets >= {int(min_expected)} PLN",
+            f"wynagrodzenie: {raw_salary} meets >= {int(cp.min_salary_pln)} PLN",
         )
-    ratio = max(0.0, round(offer_max / min_expected, 3))
+    ratio = max(0.0, round(offer_max / cp.min_salary_pln, 3))
     return CriterionDecision(
         "wynagrodzenie", cfg["mode"], "fail", ratio, cfg["weight"],
-        f"wynagrodzenie: max {int(offer_max)} PLN < expected {int(min_expected)} PLN ({raw_salary!r})",
+        f"wynagrodzenie: max {int(offer_max)} PLN < expected {int(cp.min_salary_pln)} PLN ({raw_salary!r})",
     )
 
 
-def _eval_lokalizacja(offer: dict, profile: dict, cfg: dict) -> CriterionDecision:
-    wanted = (profile.get("lokalizacja") or "").strip()
-    if not wanted:
+def _eval_lokalizacja(offer: dict, profile: dict, cfg: dict, *, _cp: _CompiledProfile | None = None, _ov: _OfferView | None = None) -> CriterionDecision:
+    cp = _cp or _CompiledProfile(profile)
+    if not cp.wanted_loc:
         return CriterionDecision("lokalizacja", cfg["mode"], "skipped", None, cfg["weight"], "no target location configured")
 
     raw_loc = (offer.get("lokalizacja") or "").strip()
     offer_modes = extract_work_modes(f"{offer.get('tryb_pracy') or ''} {raw_loc}")
-    is_full_remote = offer_modes == {"remote"}
-
-    # Full remote work is never rejected by lokalizacja (only office/hybrid/unknown work modes require city match)
-    if is_full_remote:
+    if offer_modes == {"remote"}:
         detail = f"lokalizacja: full remote ({raw_loc})" if raw_loc else "lokalizacja: full remote"
         return CriterionDecision("lokalizacja", cfg["mode"], "pass", 1.0, cfg["weight"], detail)
 
     if not raw_loc:
-        if cfg["mode"] == "mandatory":
-            return CriterionDecision("lokalizacja", "mandatory", "missing_rejected", 0.0, cfg["weight"], "lokalizacja: missing value (non-remote offer)")
-        return CriterionDecision("lokalizacja", "preference", "missing_llm", None, cfg["weight"], "lokalizacja: missing -> LLM decides")
+        return _missing_decision("lokalizacja", cfg, "lokalizacja: missing value (non-remote offer)")
 
-    wanted_stems = _city_stems(wanted)
     offer_stems = _city_stems(raw_loc)
     offer_loc_folded = fold_text(raw_loc)
-
-    # Check direct city match
-    if wanted_stems and (wanted_stems & offer_stems or any(stem in offer_loc_folded for stem in wanted_stems)):
+    if cp.wanted_city_stems and (cp.wanted_city_stems & offer_stems or any(stem in offer_loc_folded for stem in cp.wanted_city_stems)):
         return CriterionDecision("lokalizacja", cfg["mode"], "pass", 1.0, cfg["weight"], f"lokalizacja matched ({raw_loc})")
 
     return CriterionDecision(
         "lokalizacja", cfg["mode"], "fail", 0.0, cfg["weight"],
-        f"lokalizacja: {raw_loc!r} does not match {wanted!r} (non-remote)",
+        f"lokalizacja: {raw_loc!r} does not match {cp.wanted_loc!r} (non-remote)",
     )
 
 
-def _eval_tryb_pracy(offer: dict, profile: dict, cfg: dict) -> CriterionDecision:
-    allowed_modes = {"onsite" if m == "office" else m for m in profile_work_modes(profile.get("tryb_pracy"))}
-    if not allowed_modes:
+def _eval_tryb_pracy(offer: dict, profile: dict, cfg: dict, *, _cp: _CompiledProfile | None = None, _ov: _OfferView | None = None) -> CriterionDecision:
+    cp = _cp or _CompiledProfile(profile)
+    if not cp.allowed_modes:
         return CriterionDecision("tryb_pracy", cfg["mode"], "skipped", None, cfg["weight"], "no target work mode configured")
 
     raw_mode = (offer.get("tryb_pracy") or "").strip()
     offer_modes = extract_work_modes(raw_mode)
     if not raw_mode or not offer_modes:
-        if cfg["mode"] == "mandatory":
-            return CriterionDecision("tryb_pracy", "mandatory", "missing_rejected", 0.0, cfg["weight"], "tryb_pracy: missing value")
-        return CriterionDecision("tryb_pracy", "preference", "missing_llm", None, cfg["weight"], "tryb_pracy: missing -> LLM decides")
+        return _missing_decision("tryb_pracy", cfg)
 
-    if allowed_modes & offer_modes:
+    if cp.allowed_modes & offer_modes:
         return CriterionDecision("tryb_pracy", cfg["mode"], "pass", 1.0, cfg["weight"], f"tryb_pracy matched ({raw_mode})")
     return CriterionDecision(
         "tryb_pracy", cfg["mode"], "fail", 0.0, cfg["weight"],
-        f"tryb_pracy: {raw_mode!r} ({sorted(offer_modes)}) not in allowed {sorted(allowed_modes)}",
+        f"tryb_pracy: {raw_mode!r} ({sorted(offer_modes)}) not in allowed {sorted(cp.allowed_modes)}",
     )
 
 
-def _eval_preferencje(offer: dict, profile: dict, cfg: dict) -> CriterionDecision:
-    wanted = (profile.get("preferencje") or "").strip()
-    if not wanted:
+def _eval_preferencje(offer: dict, profile: dict, cfg: dict, *, _cp: _CompiledProfile | None = None, _ov: _OfferView | None = None) -> CriterionDecision:
+    cp = _cp or _CompiledProfile(profile)
+    if not cp.wanted_prefs:
         return CriterionDecision("preferencje", cfg["mode"], "skipped", None, cfg["weight"], "no free-text preferences configured")
-    # Free-text preferences are semantically evaluated by the LLM in preference mode;
-    # in mandatory mode, require description or offer text to contain at least one keyword from preferencje.
     if cfg["mode"] == "preference":
         return CriterionDecision("preferencje", "preference", "missing_llm", None, cfg["weight"], "preferencje -> LLM decides")
 
+    ov = _ov or _OfferView(offer)
     opis = (offer.get("opis") or "").strip()
-    searchable = fold_text(" ".join([
-        offer.get("stanowisko") or "",
-        " ".join(offer.get("technologie") or []) if isinstance(offer.get("technologie"), list) else str(offer.get("technologie") or ""),
-        opis,
-    ]))
+    searchable = fold_text(" ".join([offer.get("stanowisko") or "", ov.tech_str, opis]))
     if not searchable:
         return CriterionDecision("preferencje", "mandatory", "missing_rejected", 0.0, cfg["weight"], "preferencje: missing offer text")
 
-    keywords = [w for w in re.findall(r"[a-z0-9]+", fold_text(wanted)) if len(w) >= 4 and w not in ("praca", "osob", "dla", "bez", "oraz", "jest")]
-    if not keywords:
+    if not cp.pref_keywords:
         return CriterionDecision("preferencje", "mandatory", "pass", 1.0, cfg["weight"], "preferencje: no strict keywords")
-    hits = [kw for kw in keywords if kw in searchable]
+    hits = [kw for kw in cp.pref_keywords if kw in searchable]
     if hits:
-        return CriterionDecision("preferencje", "mandatory", "pass", round(len(hits) / len(keywords), 3), cfg["weight"], f"preferencje matched ({', '.join(hits[:3])})")
+        return CriterionDecision("preferencje", "mandatory", "pass", round(len(hits) / len(cp.pref_keywords), 3), cfg["weight"], f"preferencje matched ({', '.join(hits[:3])})")
     return CriterionDecision("preferencje", "mandatory", "fail", 0.0, cfg["weight"], "preferencje: no preference keywords found in offer")
 
 
-def _eval_seniority(offer: dict, profile: dict, cfg: dict) -> CriterionDecision:
-    filters = profile.get("search_filters") if isinstance(profile.get("search_filters"), dict) else {}
-    wanted = [fold_text(s) for s in (filters.get("seniority") or []) if isinstance(s, str) and s.strip()]
-    wanted = [s for s in wanted if s in SENIORITY_ORDER]
-    if not wanted:
+def _eval_seniority(offer: dict, profile: dict, cfg: dict, *, _cp: _CompiledProfile | None = None, _ov: _OfferView | None = None) -> CriterionDecision:
+    cp = _cp or _CompiledProfile(profile)
+    if not cp.wanted_seniority:
         return CriterionDecision("seniority", cfg["mode"], "skipped", None, cfg["weight"], "no seniority filter configured")
 
     text = f"{offer.get('stanowisko') or ''} {offer.get('poziom') or ''} {offer.get('opis') or ''}"
     offer_levels = extract_seniority(text)
     if not offer_levels:
-        if cfg["mode"] == "mandatory":
-            return CriterionDecision("seniority", "mandatory", "missing_rejected", 0.0, cfg["weight"], "seniority: missing value")
-        return CriterionDecision("seniority", "preference", "missing_llm", None, cfg["weight"], "seniority: missing -> LLM decides")
+        return _missing_decision("seniority", cfg)
 
-    if set(wanted) & offer_levels:
+    if cp.wanted_seniority_set & offer_levels:
         return CriterionDecision("seniority", cfg["mode"], "pass", 1.0, cfg["weight"], f"seniority matched ({sorted(offer_levels)})")
-    return CriterionDecision("seniority", cfg["mode"], "fail", 0.0, cfg["weight"], f"seniority: got {sorted(offer_levels)}, want {wanted}")
+    return CriterionDecision("seniority", cfg["mode"], "fail", 0.0, cfg["weight"], f"seniority: got {sorted(offer_levels)}, want {cp.wanted_seniority}")
 
 
-def _eval_contract_types(offer: dict, profile: dict, cfg: dict) -> CriterionDecision:
-    filters = profile.get("search_filters") if isinstance(profile.get("search_filters"), dict) else {}
-    wanted = [fold_text(c) for c in (filters.get("contract_types") or []) if isinstance(c, str) and c.strip()]
-    wanted = [c for c in wanted if c in CONTRACT_PATTERNS]
-    if not wanted:
+def _eval_contract_types(offer: dict, profile: dict, cfg: dict, *, _cp: _CompiledProfile | None = None, _ov: _OfferView | None = None) -> CriterionDecision:
+    cp = _cp or _CompiledProfile(profile)
+    if not cp.wanted_contracts:
         return CriterionDecision("contract_types", cfg["mode"], "skipped", None, cfg["weight"], "no contract filter configured")
 
     text = f"{offer.get('wynagrodzenie') or ''} {offer.get('opis') or ''}"
     offer_contracts = extract_contract_types(text)
     if not offer_contracts:
-        if cfg["mode"] == "mandatory":
-            return CriterionDecision("contract_types", "mandatory", "missing_rejected", 0.0, cfg["weight"], "contract_types: missing value")
-        return CriterionDecision("contract_types", "preference", "missing_llm", None, cfg["weight"], "contract_types: missing -> LLM decides")
+        return _missing_decision("contract_types", cfg)
 
-    if set(wanted) & offer_contracts:
+    if cp.wanted_contracts_set & offer_contracts:
         return CriterionDecision("contract_types", cfg["mode"], "pass", 1.0, cfg["weight"], f"contract_types matched ({sorted(offer_contracts)})")
-    return CriterionDecision("contract_types", cfg["mode"], "fail", 0.0, cfg["weight"], f"contract_types: got {sorted(offer_contracts)}, want {wanted}")
+    return CriterionDecision("contract_types", cfg["mode"], "fail", 0.0, cfg["weight"], f"contract_types: got {sorted(offer_contracts)}, want {cp.wanted_contracts}")
 
 
-def _eval_required_keywords(offer: dict, profile: dict, cfg: dict) -> CriterionDecision:
-    filters = profile.get("search_filters") if isinstance(profile.get("search_filters"), dict) else {}
-    wanted = [k.strip() for k in (filters.get("required_keywords") or []) if isinstance(k, str) and k.strip()]
-    if not wanted:
+def _eval_required_keywords(offer: dict, profile: dict, cfg: dict, *, _cp: _CompiledProfile | None = None, _ov: _OfferView | None = None) -> CriterionDecision:
+    cp = _cp or _CompiledProfile(profile)
+    if not cp.required_keywords:
         return CriterionDecision("required_keywords", cfg["mode"], "skipped", None, cfg["weight"], "no required keywords")
 
-    blob = _offer_searchable_blob(offer)
+    ov = _ov or _OfferView(offer)
+    blob = ov.blob
     if not blob:
-        if cfg["mode"] == "mandatory":
-            return CriterionDecision("required_keywords", "mandatory", "missing_rejected", 0.0, cfg["weight"], "required_keywords: empty offer")
-        return CriterionDecision("required_keywords", "preference", "missing_llm", None, cfg["weight"], "required_keywords: missing -> LLM decides")
+        return _missing_decision("required_keywords", cfg, "required_keywords: empty offer")
 
-    matched = [kw for kw in wanted if fold_text(kw) in blob]
-    if len(matched) == len(wanted):
+    matched = [raw for raw, folded in cp.required_keywords if folded in blob]
+    if len(matched) == len(cp.required_keywords):
         return CriterionDecision("required_keywords", cfg["mode"], "pass", 1.0, cfg["weight"], f"required_keywords matched all ({', '.join(matched)})")
-    missing = [kw for kw in wanted if kw not in matched]
+    missing = [raw for raw, _ in cp.required_keywords if raw not in matched]
     return CriterionDecision(
-        "required_keywords", cfg["mode"], "fail", round(len(matched) / len(wanted), 3), cfg["weight"],
+        "required_keywords", cfg["mode"], "fail", round(len(matched) / len(cp.required_keywords), 3), cfg["weight"],
         f"required_keywords: missing {', '.join(missing)}",
     )
 
 
-def _eval_excluded_keywords(offer: dict, profile: dict, cfg: dict) -> CriterionDecision:
-    filters = profile.get("search_filters") if isinstance(profile.get("search_filters"), dict) else {}
-    banned = [k.strip() for k in (filters.get("excluded_keywords") or []) if isinstance(k, str) and k.strip()]
-    if not banned:
+def _eval_excluded_keywords(offer: dict, profile: dict, cfg: dict, *, _cp: _CompiledProfile | None = None, _ov: _OfferView | None = None) -> CriterionDecision:
+    cp = _cp or _CompiledProfile(profile)
+    if not cp.excluded_keywords:
         return CriterionDecision("excluded_keywords", cfg["mode"], "skipped", None, cfg["weight"], "no excluded keywords")
 
-    blob = _offer_searchable_blob(offer)
-    hits = [kw for kw in banned if re.search(rf"(?<![a-z0-9]){re.escape(fold_text(kw))}(?![a-z0-9])", blob)]
+    ov = _ov or _OfferView(offer)
+    blob = ov.blob
+    hits = [raw for raw, rx in cp.excluded_keywords if rx.search(blob)]
     if hits:
         return CriterionDecision("excluded_keywords", cfg["mode"], "fail", 0.0, cfg["weight"], f"excluded_keywords matched: {', '.join(hits)}")
     return CriterionDecision("excluded_keywords", cfg["mode"], "pass", 1.0, cfg["weight"], "no excluded keywords present")
 
 
-def _eval_excluded_companies(offer: dict, profile: dict, cfg: dict) -> CriterionDecision:
-    filters = profile.get("search_filters") if isinstance(profile.get("search_filters"), dict) else {}
-    banned = [c.strip() for c in (filters.get("excluded_companies") or []) if isinstance(c, str) and c.strip()]
-    if not banned:
+def _eval_excluded_companies(offer: dict, profile: dict, cfg: dict, *, _cp: _CompiledProfile | None = None, _ov: _OfferView | None = None) -> CriterionDecision:
+    cp = _cp or _CompiledProfile(profile)
+    if not cp.excluded_companies:
         return CriterionDecision("excluded_companies", cfg["mode"], "skipped", None, cfg["weight"], "no excluded companies")
 
     company = (offer.get("firma") or "").strip()
     if not company:
-        if cfg["mode"] == "mandatory":
-            return CriterionDecision("excluded_companies", "mandatory", "missing_rejected", 0.0, cfg["weight"], "excluded_companies: missing firma")
-        return CriterionDecision("excluded_companies", "preference", "missing_llm", None, cfg["weight"], "excluded_companies: missing firma -> LLM decides")
+        return _missing_decision("excluded_companies", cfg, "excluded_companies: missing firma")
 
-    company_folded = fold_text(company)
-    hits = [c for c in banned if fold_text(c) in company_folded]
+    ov = _ov or _OfferView(offer)
+    company_folded = ov.company_f
+    hits = [raw for raw, folded in cp.excluded_companies if folded in company_folded]
     if hits:
         return CriterionDecision("excluded_companies", cfg["mode"], "fail", 0.0, cfg["weight"], f"excluded_companies matched: {', '.join(hits)}")
     return CriterionDecision("excluded_companies", cfg["mode"], "pass", 1.0, cfg["weight"], f"company {company!r} allowed")
 
 
 def _offer_searchable_blob(offer: dict) -> str:
-    techs = offer.get("technologie") or []
-    tech_str = " ".join(techs) if isinstance(techs, list) else str(techs)
-    parts = [
-        offer.get("stanowisko") or "",
-        offer.get("firma") or "",
-        tech_str,
-        offer.get("wynagrodzenie") or "",
-        offer.get("lokalizacja") or "",
-        offer.get("tryb_pracy") or "",
-        offer.get("opis") or "",
-    ]
-    return fold_text(" ".join(p for p in parts if isinstance(p, str) and p.strip()))
+    return _OfferView(offer).blob
 
 
 EVALUATORS = {
@@ -779,9 +880,11 @@ EVALUATORS = {
 }
 
 
-def evaluate_offer(offer: dict, profile: dict, criteria: dict | None = None) -> OfferEvaluation:
+def evaluate_offer(offer: dict, profile: dict, criteria: dict | None = None, *, _compiled: _CompiledProfile | None = None) -> OfferEvaluation:
     """Evaluate a single offer against all configured criteria."""
-    criteria = criteria if criteria is not None else normalize_criteria(profile)
+    cp = _compiled or _CompiledProfile(profile, criteria)
+    eff_criteria = cp.criteria
+    ov = _OfferView(offer)
     decisions = []
     rejection_reasons = []
     deferred_to_llm = []
@@ -789,8 +892,8 @@ def evaluate_offer(offer: dict, profile: dict, criteria: dict | None = None) -> 
     pref_max = 0.0
 
     for name in ALL_CRITERIA:
-        cfg = criteria[name]
-        decision = EVALUATORS[name](offer, profile, cfg)
+        cfg = eff_criteria[name]
+        decision = EVALUATORS[name](offer, profile, cfg, _cp=cp, _ov=ov)
         decisions.append(decision)
         if decision.status == "skipped":
             continue
@@ -825,8 +928,8 @@ def filter_offers(offers: list[dict], profile: dict) -> FilterReport:
       - evaluations: all OfferEvaluation entries
       - rejection_counts: {criterion_name: count}
     """
-    criteria = normalize_criteria(profile)
-    evaluations = [evaluate_offer(offer, profile, criteria) for offer in offers]
+    compiled = _CompiledProfile(profile)
+    evaluations = [evaluate_offer(offer, profile, compiled.criteria, _compiled=compiled) for offer in offers]
     kept_evals = [ev for ev in evaluations if ev.accepted]
     rejected_evals = [ev for ev in evaluations if not ev.accepted]
 
@@ -837,7 +940,7 @@ def filter_offers(offers: list[dict], profile: dict) -> FilterReport:
                 counts[d.criterion] = counts.get(d.criterion, 0) + 1
 
     # Stable sort: keep original order when scores tie (so default all-preference mode preserves order when desired)
-    has_mandatory = any(cfg["mode"] == "mandatory" for cfg in criteria.values())
+    has_mandatory = any(cfg["mode"] == "mandatory" for cfg in compiled.criteria.values())
     kept_offers = [ev.offer for ev in kept_evals]
     if has_mandatory:
         # Sort by deterministic preference score descending (stable on ties)

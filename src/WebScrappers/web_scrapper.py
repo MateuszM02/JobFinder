@@ -18,7 +18,7 @@ import configuration as config
 from configuration import DESCRIPTION_TIMEOUT, DESCRIPTION_WORKERS, SCRAPER_COMMAND, SCRAPER_TIMEOUT
 from listing_finder import ListingError, forget_listings, listings_for
 from llm import LLMError
-from schema_cache import all_values, field_columns, first_values
+from schema_cache import all_values, field_columns, first_values, first_values_indexed, index_record
 from timing import Stopwatch
 
 
@@ -114,22 +114,23 @@ def to_offer(record, fields):
 
     Only what the job board shows: a field it does not show stays empty, nothing is guessed.
     """
+    indexed = index_record(record)
     link = record.get("url") or next(
-        (v for v in first_values(record, fields.get("link", [])) if v.lower().startswith(("http://", "https://"))), None)
-    stanowisko = ", ".join(first_values(record, fields.get("stanowisko", [])))
+        (v for v in first_values_indexed(indexed, fields.get("link", [])) if v.lower().startswith(("http://", "https://"))), None)
+    stanowisko = ", ".join(first_values_indexed(indexed, fields.get("stanowisko", [])))
     if not link or not stanowisko:
         return None
 
-    technologies = first_values(record, fields.get("technologie", []))
+    technologies = first_values_indexed(indexed, fields.get("technologie", []))
     return {
         "id": link,
-        "firma": ", ".join(first_values(record, fields.get("firma", []))),
+        "firma": ", ".join(first_values_indexed(indexed, fields.get("firma", []))),
         "stanowisko": stanowisko,
         "technologie": list(dict.fromkeys(t.strip() for value in technologies for t in re.split(r"[|,]", value) if t.strip())),
-        "wynagrodzenie": salary_text(all_values(record, fields.get("wynagrodzenie", []))),
-        "lokalizacja": ", ".join(first_values(record, fields.get("lokalizacja", []))),
-        "tryb_pracy": ", ".join(first_values(record, fields.get("tryb_pracy", []))),
-        "poziom": ", ".join(first_values(record, fields.get("poziom", []))),
+        "wynagrodzenie": salary_text(list(dict.fromkeys(v for c in fields.get("wynagrodzenie", []) for v in first_values_indexed(indexed, [c])))),
+        "lokalizacja": ", ".join(first_values_indexed(indexed, fields.get("lokalizacja", []))),
+        "tryb_pracy": ", ".join(first_values_indexed(indexed, fields.get("tryb_pracy", []))),
+        "poziom": ", ".join(first_values_indexed(indexed, fields.get("poziom", []))),
         "link": link,
     }
 
@@ -290,10 +291,16 @@ def record_about(records, offer):
     """The record of an offer page that is about this offer: the same address, else one naming its job
     title; None when the page's data is about other offers (e.g. a list of similar offers)."""
     target_url = _norm_url(offer.get("link"))
-    same_page = [r for r in records if target_url and _norm_url(r.get("url")) == target_url]
+    if target_url:
+        for r in records:
+            if _norm_url(r.get("url")) == target_url:
+                return r
     title = (offer.get("stanowisko") or "").strip().casefold()
-    named = [r for r in records if title and any(isinstance(v, str) and title in v.casefold() for v in r.values())]
-    return (same_page or named or [None])[0]
+    if title:
+        for r in records:
+            if any(isinstance(v, str) and title in v.casefold() for v in r.values()):
+                return r
+    return None
 
 
 def fetch_description(offer, stop_event=None):

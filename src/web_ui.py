@@ -20,11 +20,19 @@ from criteria_engine import filter_offers
 MAX_BODY_BYTES = 1_048_576  # 1 MB
 
 
+_SAMPLE_CACHE: dict[str, object] = {"key": None, "data": []}
+
+
 def _sample_offers() -> list[dict]:
-    """Load the 37 sample offers from evals/offers.json for live filter simulation."""
+    """Load the 37 sample offers from evals/offers.json for live filter simulation (mtime-cached)."""
     path = config_store.project_dir() / "evals" / "offers.json"
-    if not path.exists():
+    try:
+        st = path.stat()
+    except OSError:
         return []
+    cache_key = (str(path), st.st_mtime_ns, st.st_size)
+    if _SAMPLE_CACHE["key"] == cache_key and isinstance(_SAMPLE_CACHE["data"], list):
+        return [dict(o) for o in _SAMPLE_CACHE["data"]]
     try:
         offers = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
@@ -32,7 +40,9 @@ def _sample_offers() -> list[dict]:
     for i, offer in enumerate(offers, 1):
         offer.setdefault("id", f"https://sample.local/{i}")
         offer.setdefault("link", f"https://sample.local/{i}")
-    return offers
+    _SAMPLE_CACHE["key"] = cache_key
+    _SAMPLE_CACHE["data"] = offers
+    return [dict(o) for o in offers]
 
 
 def _reload_configuration_module() -> None:
@@ -1256,7 +1266,7 @@ def dispatch_request(method: str, raw_path: str, body: bytes = b"") -> tuple[int
             profile = payload.get("profile") or config_store.load_all_config()["profile"]
             offers = payload.get("offers") if isinstance(payload.get("offers"), list) else _sample_offers()
             report = filter_offers(offers, profile)
-            savings = estimate_pipeline_savings(offers, profile)
+            savings = estimate_pipeline_savings(offers, profile, report=report)
             items = [
                 {
                     "stanowisko": ev.offer.get("stanowisko", ""),

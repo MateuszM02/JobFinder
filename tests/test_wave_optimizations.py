@@ -226,3 +226,53 @@ def test_wave2_listing_finder_filters_non_listing_paths():
     ]
     assert list(listing_finder.own_links(links, "jobs.pl")) == [("https://jobs.pl/offers/python", "Python")]
 
+
+def test_wave3_collect_samples_and_compiled_profile_match_exact_results():
+    import criteria_engine
+    import llm
+    import schema_cache
+
+    records = [
+        {"title": "Dev 1", "loc[0].city": "Wrocław", "loc[1].city": "Remote", "flag": True},
+        {"title": "Dev 2", "loc[0].city": "Kraków", "flag": False},
+        {"title": "Dev 3", "loc[0].city": "Gdańsk"},
+        {"title": "Dev 4", "loc[0].city": "Poznań"},
+    ]
+    cols = schema_cache.columns_of(records)
+    collected = schema_cache._collect_samples(records, cols, limit=2)
+    for col in cols:
+        assert collected[col] == schema_cache._samples(records, col, limit=2)
+
+    profile = {
+        "stanowisko": "Junior Python Developer",
+        "technologie": ["Python", "SQL"],
+        "wynagrodzenie": "9000 PLN",
+        "lokalizacja": "Wrocław",
+        "tryb_pracy": ["remote", "hybrid"],
+        "criteria": {
+            "wynagrodzenie": {"mode": "mandatory", "weight": 20},
+            "technologie": {"mode": "preference", "weight": 30},
+        },
+        "search_filters": {"excluded_keywords": ["PHP"]},
+    }
+    test_offers = [
+        _offer("A", "Junior Python Developer", "https://x/1"),
+        {**_offer("B", "Senior PHP Developer", "https://x/2"), "technologie": ["PHP"], "wynagrodzenie": "5000 PLN"},
+    ]
+    rep = criteria_engine.filter_offers(test_offers, profile)
+    for ev in rep.evaluations:
+        single = criteria_engine.evaluate_offer(ev.offer, profile)
+        assert ev.accepted == single.accepted
+        assert ev.preference_points == single.preference_points
+        assert ev.rejection_reasons == single.rejection_reasons
+
+    # Single-pass report reuse in estimate_pipeline_savings
+    s_auto = cost_optimizer.estimate_pipeline_savings(test_offers, profile)
+    s_reused = cost_optimizer.estimate_pipeline_savings(test_offers, profile, report=rep)
+    assert s_auto == s_reused
+
+    # extract_json handles large prefixed chatter cleanly
+    chatter = ("x {bad " * 500) + ("y" * 50_000) + ' {"ok": 42}'
+    assert llm.extract_json(chatter) == {"ok": 42}
+
+

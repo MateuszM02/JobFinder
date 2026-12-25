@@ -106,7 +106,7 @@ def extract_json(text):
     decoder = json.JSONDecoder()
     for start in (i for i, ch in enumerate(text) if ch in "{["):
         try:
-            value, _ = decoder.raw_decode(text[start:])
+            value, _ = decoder.raw_decode(text, start)
             return value
         except json.JSONDecodeError:
             continue

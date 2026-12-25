@@ -286,7 +286,9 @@ def listings_for(site, profile, fresh=False, avoid=(), find=find_listings):
     """(listing pages, whether they came from schema_cache.json). Finds and keeps them when needed."""
     if not fresh and (urls := known_listings(site, profile)):
         print(f"[INFO] {site}: listing pages known from {SCHEMA_CACHE_FILE.name}: {', '.join(urls)}")
-        save_listings(site, profile, urls)   # kept under the profile's name: rewording its role keeps them
+        existing = _kept(load_cache().get(site, {}))
+        if not existing or existing[0].get("profile") != configuration.PROFILE_NAME or existing[0].get("urls") != urls:
+            save_listings(site, profile, urls)   # migrate legacy entries once under the profile's name
         return urls, True
     print(f"[INFO] {site}: looking for its listing pages that fit your search (once; kept in {SCHEMA_CACHE_FILE.name})...")
     watch = Stopwatch()
