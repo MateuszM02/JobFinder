@@ -141,6 +141,7 @@ _CONTRACT_RE = {k: tuple(re.compile(p) for p in pats) for k, pats in CONTRACT_PA
 _CURRENCY_RE = {cur: (None if cur == "$" else re.compile(rf"\b{re.escape(cur)}\b")) for cur in CURRENCY_TO_PLN}
 _HOURLY_RE = re.compile(r"(/\s*(h|hr|hour|godz)\b|\b(pln|zl|eur|usd)\s*/\s*(h|godz)\b|\bgodz\w*|\bper\s+hour\b)")
 _YEARLY_RE = re.compile(r"(/\s*(y|yr|year|rok|rocznie)\b|\bper\s+year\b|\bannual\w*)")
+_K_RANGE_RE = re.compile(r"(?<![\w.])(\d+(?:[.,]\d+)?)\s*(?:[-–—]|\bdo\b|\bto\b)\s*(\d+(?:[.,]\d+)?)\s*k\b")
 _K_TOKEN_RE = re.compile(r"(?<![\w.])(\d+(?:[.,]\d+)?)\s*k\b")
 _NUM_TOKEN_RE = re.compile(r"(?<!\d)(\d{1,3}(?:[\s\u00a0.,]\d{3})+|\d+)(?:[.,](\d{1,2}))?(?!\d)")
 _NON_DIGIT_RE = re.compile(r"\D")
@@ -239,8 +240,13 @@ def parse_salary_pln_range(text: str) -> tuple[float, float] | None:
             rate = mult
             break
 
-    values = [float(m.group(1).replace(",", ".")) * 1000.0 for m in _K_TOKEN_RE.finditer(folded)]
-    cleaned = _K_TOKEN_RE.sub(" ", folded)
+    values = []
+    for m in _K_RANGE_RE.finditer(folded):
+        values.append(float(m.group(1).replace(",", ".")) * 1000.0)
+        values.append(float(m.group(2).replace(",", ".")) * 1000.0)
+    cleaned = _K_RANGE_RE.sub(" ", folded)
+    values.extend(float(m.group(1).replace(",", ".")) * 1000.0 for m in _K_TOKEN_RE.finditer(cleaned))
+    cleaned = _K_TOKEN_RE.sub(" ", cleaned)
     for m in _NUM_TOKEN_RE.finditer(cleaned):
         whole = int(_NON_DIGIT_RE.sub("", m.group(1)))
         if hourly:

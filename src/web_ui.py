@@ -6,12 +6,13 @@ Run via:
     job-finder-web --port 8765
 """
 import argparse
+import json
+import threading
+import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import json
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
-import webbrowser
 
 import config_store
 import search_runner
@@ -21,6 +22,7 @@ from criteria_engine import filter_offers
 MAX_BODY_BYTES = 1_048_576  # 1 MB
 
 
+_SAMPLE_LOCK = threading.Lock()
 _SAMPLE_CACHE: dict[str, object] = {"key": None, "data": []}
 
 
@@ -32,30 +34,31 @@ def _sample_offers() -> list[dict]:
     except OSError:
         return []
     cache_key = (str(path), st.st_mtime_ns, st.st_size)
-    if _SAMPLE_CACHE["key"] == cache_key and isinstance(_SAMPLE_CACHE["data"], list):
-        return [dict(o) for o in _SAMPLE_CACHE["data"]]
-    try:
-        offers = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return []
-    for i, offer in enumerate(offers, 1):
-        offer.setdefault("id", f"https://sample.local/{i}")
-        offer.setdefault("link", f"https://sample.local/{i}")
-    _SAMPLE_CACHE["key"] = cache_key
-    _SAMPLE_CACHE["data"] = offers
-    return [dict(o) for o in offers]
+    with _SAMPLE_LOCK:
+        if _SAMPLE_CACHE["key"] == cache_key and isinstance(_SAMPLE_CACHE["data"], list):
+            return [dict(o) for o in _SAMPLE_CACHE["data"]]
+        try:
+            offers = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return []
+        for i, offer in enumerate(offers, 1):
+            offer.setdefault("id", f"https://sample.local/{i}")
+            offer.setdefault("link", f"https://sample.local/{i}")
+        _SAMPLE_CACHE["key"] = cache_key
+        _SAMPLE_CACHE["data"] = offers
+        return [dict(o) for o in offers]
 
 
 def _reload_configuration_module() -> None:
     """Refresh in-memory configuration constants if configuration.py was already imported."""
-    import sys  # noqa: PLC0415
+    import sys
 
     cfg = sys.modules.get("configuration")
     if cfg is None or not hasattr(cfg, "reload_config"):
         return
     try:
         cfg.reload_config()
-    except Exception:
+    except (OSError, RuntimeError, SystemExit, ValueError):
         pass
 
 
@@ -79,7 +82,7 @@ def _parse_json_body(body: bytes):
 
 
 def _with_offer_cache_info(payload: dict) -> dict:
-    from evaluated_cache import cache_stats  # noqa: PLC0415
+    from evaluated_cache import cache_stats
 
     payload["offer_cache_info"] = cache_stats(configured_dir=payload["settings"].get("offer_cache_dir") or "")
     return payload
@@ -96,7 +99,7 @@ def _handle_get(path: str, raw_path: str) -> tuple[int, str, bytes]:
             return _json_response(HTTPStatus.OK, _with_offer_cache_info(config_store.load_all_config(profile_name)))
         except FileNotFoundError as e:
             return _json_response(HTTPStatus.NOT_FOUND, {"error": str(e)})
-        except Exception as e:
+        except (OSError, RuntimeError, SystemExit, ValueError) as e:
             return _json_response(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(e)})
     if path == "/api/search":
         since = (parse_qs(urlsplit(raw_path).query).get("since") or ["0"])[0]
@@ -131,8 +134,14 @@ def _handle_post(path: str, body: bytes) -> tuple[int, str, bytes]:
     if err or not isinstance(payload, dict):
         return _json_response(HTTPStatus.BAD_REQUEST, {"errors": [err or "invalid payload"]})
     if path == "/api/preview":
-        profile = payload.get("profile") or config_store.load_all_config()["profile"]
-        offers = payload.get("offers") if isinstance(payload.get("offers"), list) else _sample_offers()
+        raw_profile = payload.get("profile")
+        if raw_profile is not None and not isinstance(raw_profile, dict):
+            return _json_response(HTTPStatus.BAD_REQUEST, {"errors": ["profile must be an object"]})
+        raw_offers = payload.get("offers")
+        if raw_offers is not None and (not isinstance(raw_offers, list) or not all(isinstance(o, dict) for o in raw_offers)):
+            return _json_response(HTTPStatus.BAD_REQUEST, {"errors": ["offers must be a list of objects"]})
+        profile = raw_profile if raw_profile is not None else config_store.load_all_config()["profile"]
+        offers = raw_offers if raw_offers is not None else _sample_offers()
         report = filter_offers(offers, profile)
         savings = estimate_pipeline_savings(offers, profile, report=report)
         items = [
@@ -206,13 +215,14 @@ _LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 def _validate_local_request(method: str, headers, content_length: int = 0) -> tuple[int, str] | None:
     """Reject cross-origin / DNS-rebinding requests against the localhost server."""
     host_header = (headers.get("Host") or "").strip() if headers else ""
-    if host_header:
-        try:
-            host_name = (urlsplit(f"http://{host_header}").hostname or "").lower()
-        except ValueError:
-            return int(HTTPStatus.BAD_REQUEST), f"invalid Host header: {host_header}"
-        if not host_name or host_name not in _LOCAL_HOSTS:
-            return int(HTTPStatus.FORBIDDEN), f"forbidden Host header: {host_header}"
+    if not host_header:
+        return int(HTTPStatus.FORBIDDEN), "missing Host header"
+    try:
+        host_name = (urlsplit(f"http://{host_header}").hostname or "").lower()
+    except ValueError:
+        return int(HTTPStatus.BAD_REQUEST), f"invalid Host header: {host_header}"
+    if not host_name or host_name not in _LOCAL_HOSTS:
+        return int(HTTPStatus.FORBIDDEN), f"forbidden Host header: {host_header}"
     if method in ("PUT", "POST", "DELETE"):
         origin = (headers.get("Origin") or "").strip() if headers else ""
         if origin:
@@ -228,8 +238,11 @@ def _validate_local_request(method: str, headers, content_length: int = 0) -> tu
     return None
 
 
+_CSP_HEADER = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:"
+
+
 class JobFinderHandler(BaseHTTPRequestHandler):
-    def log_message(self, format, *args):  # noqa: A002
+    def log_message(self, format, *args):
         pass
 
     def _handle(self, method: str) -> None:
@@ -244,25 +257,32 @@ class JobFinderHandler(BaseHTTPRequestHandler):
                 code, msg = rejected
                 status, ctype, raw = _json_response(code, {"errors": [msg]})
             else:
-                body = self.rfile.read(length) if length else b""
-                status, ctype, raw = dispatch_request(method, self.path, body)
+                try:
+                    body = self.rfile.read(length) if length else b""
+                    status, ctype, raw = dispatch_request(method, self.path, body)
+                except Exception as exc:  # noqa: BLE001 - HTTP boundary must return 500 JSON
+                    status, ctype, raw = _json_response(HTTPStatus.INTERNAL_SERVER_ERROR, {"errors": [f"internal error: {exc}"]})
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", _CSP_HEADER)
         self.end_headers()
         self.wfile.write(raw)
 
-    def do_GET(self):  # noqa: N802
+    def do_GET(self):
         self._handle("GET")
 
-    def do_PUT(self):  # noqa: N802
+    def do_PUT(self):
         self._handle("PUT")
 
-    def do_POST(self):  # noqa: N802
+    def do_POST(self):
         self._handle("POST")
 
-    def do_DELETE(self):  # noqa: N802
+    def do_DELETE(self):
         self._handle("DELETE")
 
 

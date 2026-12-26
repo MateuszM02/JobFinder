@@ -1,25 +1,38 @@
 """Scraping with IntelligentWebScraper (the intelligent-web-scraper command): the listing pages of every
 website in YourData/websites.toml, then the kept offers' own pages. No code per website: its listing
 pages (listing_finder.py) and which column holds what (schema_cache.py) are learned once and kept."""
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from itertools import chain, zip_longest
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import tempfile
 import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from itertools import chain, zip_longest
+from pathlib import Path
 from urllib.parse import quote
 
-from checkpoint import active_checkpoint
 import configuration as config
-from configuration import DESCRIPTION_TIMEOUT, DESCRIPTION_WORKERS, SCRAPER_COMMAND, SCRAPER_TIMEOUT
+from checkpoint import active_checkpoint
+from configuration import (
+    DESCRIPTION_TIMEOUT,
+    DESCRIPTION_WORKERS,
+    SCRAPER_COMMAND,
+    SCRAPER_TIMEOUT,
+)
 from listing_finder import ListingError, forget_listings, listings_for
 from llm import LLMError
-from schema_cache import all_values, all_values_indexed, field_columns, first_values, first_values_indexed, index_record
+from schema_cache import (
+    all_values,
+    all_values_indexed,
+    field_columns,
+    first_values,
+    first_values_indexed,
+    index_record,
+)
 from timing import Stopwatch
+from utils import atomic_write_text
 from utils import norm_url as _norm_url
 
 
@@ -75,7 +88,7 @@ def scrape(url, max_records, max_pages=None, timeout=SCRAPER_TIMEOUT, check_upda
         watch = Stopwatch(quick)
         try:
             result = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                                    env=env, timeout=timeout)
+                                    env=env, timeout=timeout, check=False)
         except subprocess.TimeoutExpired:
             raise ScraperError(f"{url}: no result after {timeout} s")
 
@@ -172,7 +185,7 @@ def scrape_listings(site, urls, max_records):
             found = scrape_offers(url, -(-(max_records - len(offers)) // (len(urls) - n)))
         except LLMError:
             raise
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - one bad listing page must not abort others
             print(f"[WARNING] {site}: {url} could not be scraped: {e}")
             found = []
         if ckpt and found:
@@ -257,7 +270,12 @@ def fetch_jobs(profile, fetch=fetch_website):
         fetched = [fetch(site, config.BATCH * per_website, profile) for site in websites]
     given = set()
     if config.BATCH > 1 and seen_file().exists():
-        given = set(json.loads(seen_file().read_text(encoding="utf-8")))
+        try:
+            loaded_seen = json.loads(seen_file().read_text(encoding="utf-8"))
+            if isinstance(loaded_seen, list):
+                given = {str(x) for x in loaded_seen if isinstance(x, str)}
+        except (OSError, json.JSONDecodeError) as exc:
+            print(f"[WARNING] Could not read {seen_file().name} ({exc}); starting batch dedupe fresh")
     elif config.BATCH > 1:   # earlier batches ran before this file existed: they gave each website's first offers
         given = {_norm_url(o["link"]) for result in fetched for o in result[:(config.BATCH - 1) * per_website]}
     results = [[o for o in result if _norm_url(o["link"]) not in given][:per_website] for result in fetched]
@@ -275,7 +293,7 @@ def fetch_jobs(profile, fetch=fetch_website):
 
     found = sum(len(result) for result in results)
     print(f"[INFO] Offers from all websites: {len(offers)} ({found - len(offers)} duplicates dropped)")
-    seen_file().write_text(json.dumps(sorted(given | {_norm_url(o["link"]) for o in offers} - {""}), indent=0), encoding="utf-8")
+    atomic_write_text(seen_file(), json.dumps(sorted(given | {_norm_url(o["link"]) for o in offers} - {""}), indent=0))
     return offers
 
 
@@ -303,7 +321,7 @@ def fetch_description(offer, stop_event=None):
         records = scrape(offer["link"], 5, timeout=DESCRIPTION_TIMEOUT, check_updates=False, quick=True)
     except LLMError:
         raise
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - one failed offer page must not abort others
         print(f"[WARNING] No description for {offer['link']}: {e}")
         return offer
     if stop_event is not None and stop_event.is_set():

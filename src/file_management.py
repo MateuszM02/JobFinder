@@ -1,10 +1,21 @@
-from datetime import datetime
 import json
 import tomllib
+from datetime import datetime
 
 import configuration as config
-from configuration import OFFERS_DIR, USER_PROFILE, PROFILE_NAME, OFFERS_MAX_COUNT, SUMMARIZE_MAX_COUNT
-from criteria_engine import profile_work_modes, validate_criteria_config, work_mode_problem
+from configuration import (
+    OFFERS_DIR,
+    OFFERS_MAX_COUNT,
+    PROFILE_NAME,
+    SUMMARIZE_MAX_COUNT,
+    USER_PROFILE,
+)
+from criteria_engine import (
+    profile_work_modes,
+    validate_criteria_config,
+    work_mode_problem,
+)
+from utils import atomic_write_text
 
 
 def load_from_file(filename) -> str:
@@ -82,7 +93,7 @@ def list_to_text(offers, first_rank):
 def save_list(offers, first_rank, stamp=None):
     last = first_rank + len(offers) - 1
     path = generate_report_filename(f"_ranks{first_rank}-{last}", stamp)
-    path.write_text(list_to_text(offers, first_rank), encoding="utf-8")
+    atomic_write_text(path, list_to_text(offers, first_rank))
     print(f"[INFO] Saved offers {first_rank}-{last} (no summary) to {path}")
     return path
 
@@ -172,9 +183,9 @@ def save_output(text: str, stamp=None):
         data = None
     if isinstance(data, dict):
         human = json_to_human_report(data)  # ← konwersja JSON → raport
-        dynamic_path.write_text(human, encoding="utf-8")
+        atomic_write_text(dynamic_path, human)
     else:
         print("[WARNING] The report is not JSON, so it is saved as the AI wrote it")
-        dynamic_path.write_text(text, encoding="utf-8")
+        atomic_write_text(dynamic_path, text)
 
     print(f"[INFO] Saved results to {dynamic_path}")

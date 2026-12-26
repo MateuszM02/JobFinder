@@ -5,13 +5,11 @@ import json
 import subprocess
 import sys
 
-import pytest
-
-import config_store
 import configuration
 import cost_optimizer
 import doctor
 import listing_finder
+import pytest
 import updater
 import web_ui
 from WebScrappers import web_scrapper
@@ -104,11 +102,10 @@ def test_wave1_updater_escapes_single_quotes_in_powershell_path(tmp_path, monkey
     repo = tmp_path / "O'Brien JobFinder"
     repo.mkdir()
     (repo / "install.ps1").write_text("# noop", encoding="utf-8")
-    monkeypatch.delenv("JOB_FINDER_TEST_INSTALLER", raising=False)
     monkeypatch.setattr(sys, "platform", "win32")
     seen_cmd = []
     monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: seen_cmd.extend(cmd))
-    assert updater._run_installer(repo) is True
+    assert updater._run_installer(repo) == "deferred"
     script = seen_cmd[seen_cmd.index("-Command") + 1]
     assert "O''Brien JobFinder" in script
 

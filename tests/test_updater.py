@@ -1,10 +1,9 @@
 """Unit and git-integration tests for JobFinder's `update` command and version helpers."""
 import os
-from pathlib import Path
 import subprocess
+from pathlib import Path
 
 import pytest
-
 import updater
 
 
@@ -41,25 +40,22 @@ def _init_bare_and_clone(tmp_path: Path, name: str = "JobFinder", version: str =
     return remote, work, local
 
 
-def _make_test_installer(tmp_path: Path, marker: Path) -> Path:
-    script = tmp_path / "fake_installer.py"
-    script.write_text(
-        f"import sys\nfrom pathlib import Path\n"
-        f"Path({str(marker)!r}).write_text(' '.join(sys.argv[1:]), encoding='utf-8')\n",
-        encoding="utf-8",
-    )
-    return script
+def _make_test_installer(marker: Path):
+    def _runner(repo_root: Path, force: bool) -> bool:
+        parts = [str(repo_root)] + (["--force"] if force else [])
+        marker.write_text(" ".join(parts), encoding="utf-8")
+        return True
+    return _runner
 
 
 def test_windows_installer_runs_in_a_new_window_after_job_finder_exits(tmp_path, monkeypatch, capsys):
     """Run in-process, install.ps1 deleted the environment job-finder was running from and left it broken."""
     (tmp_path / "install.ps1").write_text("", encoding="utf-8")
     started = []
-    monkeypatch.delenv("JOB_FINDER_TEST_INSTALLER", raising=False)
     monkeypatch.setattr(updater.sys, "platform", "win32")
     monkeypatch.setattr(updater.subprocess, "run", lambda *a, **k: pytest.fail("installer run while job-finder runs"))
     monkeypatch.setattr(updater.subprocess, "Popen", lambda cmd, **kw: started.append((cmd, kw)))
-    assert updater._run_installer(tmp_path)
+    assert updater._run_installer(tmp_path) == "deferred"
     (cmd, kw), = started
     assert f"Wait-Process -Id {os.getpid()}" in cmd[-1] and str(tmp_path / "install.ps1") in cmd[-1]
     assert kw["creationflags"] == getattr(subprocess, "CREATE_NEW_CONSOLE", 0x10)
@@ -83,11 +79,10 @@ def test_update_already_up_to_date(tmp_path, capsys):
     assert "No need to update — already on newest version" in out
 
 
-def test_update_dry_run_and_apply_with_installer(tmp_path, monkeypatch, capsys):
+def test_update_dry_run_and_apply_with_installer(tmp_path, capsys):
     _, work, local = _init_bare_and_clone(tmp_path, version="0.2.0")
     marker = tmp_path / "installed.txt"
-    installer = _make_test_installer(tmp_path, marker)
-    monkeypatch.setenv("JOB_FINDER_TEST_INSTALLER", str(installer))
+    installer = _make_test_installer(marker)
 
     (work / "CHANGELOG.md").write_text("# Changelog\n\n## 0.2.1\n- Added update command\n", encoding="utf-8")
     (work / "pyproject.toml").write_text('[project]\nname = "job-finder"\nversion = "0.2.1"\n', encoding="utf-8")
@@ -97,7 +92,7 @@ def test_update_dry_run_and_apply_with_installer(tmp_path, monkeypatch, capsys):
     _git(work, "push", "origin", "main")
 
     # Dry-run shows incoming commit and does not pull or run installer.
-    assert updater.run_update(local, dry_run=True) == 0
+    assert updater.run_update(local, dry_run=True, installer_runner=installer) == 0
     dry_out = capsys.readouterr().out
     assert "dry-run: 1 update(s) available" in dry_out
     assert "feat: add update command" in dry_out
@@ -105,7 +100,7 @@ def test_update_dry_run_and_apply_with_installer(tmp_path, monkeypatch, capsys):
     assert not marker.exists()
 
     # Real update pulls and runs installer.
-    assert updater.run_update(local) == 0
+    assert updater.run_update(local, installer_runner=installer) == 0
     real_out = capsys.readouterr().out
     assert "updated repository from v0.2.0" in real_out
     assert "to v0.2.1" in real_out
@@ -115,10 +110,10 @@ def test_update_dry_run_and_apply_with_installer(tmp_path, monkeypatch, capsys):
     assert marker.read_text(encoding="utf-8") == str(local)
 
 
-def test_update_refuses_dirty_tree_without_force_and_resets_with_force(tmp_path, monkeypatch, capsys):
+def test_update_refuses_dirty_tree_without_force_and_resets_with_force(tmp_path, capsys):
     _, work, local = _init_bare_and_clone(tmp_path)
     marker = tmp_path / "installed.txt"
-    monkeypatch.setenv("JOB_FINDER_TEST_INSTALLER", str(_make_test_installer(tmp_path, marker)))
+    installer = _make_test_installer(marker)
 
     (work / "app.py").write_text("VALUE = 9\n", encoding="utf-8")
     _git(work, "add", ".")
@@ -126,19 +121,19 @@ def test_update_refuses_dirty_tree_without_force_and_resets_with_force(tmp_path,
     _git(work, "push", "origin", "main")
 
     (local / "app.py").write_text("VALUE = 999\n", encoding="utf-8")
-    assert updater.run_update(local) == 1
+    assert updater.run_update(local, installer_runner=installer) == 1
     assert "local uncommitted changes found" in capsys.readouterr().err
     assert not marker.exists()
 
-    assert updater.run_update(local, force=True) == 0
+    assert updater.run_update(local, force=True, installer_runner=installer) == 0
     assert (local / "app.py").read_text(encoding="utf-8") == "VALUE = 9\n"
     assert str(local) in marker.read_text(encoding="utf-8")
 
 
-def test_update_diverged_branch_requires_force(tmp_path, monkeypatch, capsys):
+def test_update_diverged_branch_requires_force(tmp_path, capsys):
     _, work, local = _init_bare_and_clone(tmp_path)
     marker = tmp_path / "installed.txt"
-    monkeypatch.setenv("JOB_FINDER_TEST_INSTALLER", str(_make_test_installer(tmp_path, marker)))
+    installer = _make_test_installer(marker)
 
     (work / "app.py").write_text("VALUE = 2\n", encoding="utf-8")
     _git(work, "add", ".")
@@ -149,15 +144,15 @@ def test_update_diverged_branch_requires_force(tmp_path, monkeypatch, capsys):
     _git(local, "add", ".")
     _git(local, "commit", "-m", "local commit")
 
-    assert updater.run_update(local) == 1
+    assert updater.run_update(local, installer_runner=installer) == 1
     assert "local branch diverged" in capsys.readouterr().err
 
-    assert updater.run_update(local, force=True) == 0
+    assert updater.run_update(local, force=True, installer_runner=installer) == 0
     assert not (local / "local_only.txt").exists()
     assert (local / "app.py").read_text(encoding="utf-8") == "VALUE = 2\n"
 
 
-def test_update_detects_scraper_dependency_updates(tmp_path, monkeypatch, capsys):
+def test_update_detects_scraper_dependency_updates(tmp_path, capsys):
     _, _, local = _init_bare_and_clone(tmp_path)
     _, scraper_work, scraper_local = _init_bare_and_clone(tmp_path, name="IntelligentWebScrapper", version="0.25.0")
     deps = local / "dependencies"
@@ -165,18 +160,18 @@ def test_update_detects_scraper_dependency_updates(tmp_path, monkeypatch, capsys
     scraper_local.rename(deps / "IntelligentWebScrapper")
 
     marker = tmp_path / "installed.txt"
-    monkeypatch.setenv("JOB_FINDER_TEST_INSTALLER", str(_make_test_installer(tmp_path, marker)))
+    installer = _make_test_installer(marker)
 
     (scraper_work / "app.py").write_text("VALUE = 42\n", encoding="utf-8")
     _git(scraper_work, "add", ".")
     _git(scraper_work, "commit", "-m", "chore: bump scraper")
     _git(scraper_work, "push", "origin", "main")
 
-    assert updater.run_update(local, dry_run=True) == 0
+    assert updater.run_update(local, dry_run=True, installer_runner=installer) == 0
     out = capsys.readouterr().out
     assert "IntelligentWebScraper has 1 update(s)" in out
     assert "chore: bump scraper" in out
     assert not marker.exists()
 
-    assert updater.run_update(local) == 0
+    assert updater.run_update(local, installer_runner=installer) == 0
     assert marker.exists()

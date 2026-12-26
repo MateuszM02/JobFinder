@@ -6,10 +6,12 @@ and YourData/presets.json while preserving 100% backwards compatibility with exi
 import copy
 import json
 import os
-from pathlib import Path
 import re
 import shutil
+import threading
 import tomllib
+from pathlib import Path
+from urllib.parse import urlsplit
 
 from criteria_engine import (
     ALL_CRITERIA,
@@ -22,8 +24,6 @@ from criteria_engine import (
 )
 from settings_spec import SETTINGS_SPEC, list_problems, problem_with
 from utils import atomic_write_text
-from urllib.parse import urlsplit
-
 
 BUILTIN_PRESETS = {
     "Balanced (Preference Scoring)": {
@@ -88,7 +88,8 @@ def ensure_your_data() -> Path:
     return target
 
 
-PROFILE_NAME_RE = re.compile(r"[A-Za-z0-9_-]{1,40}")
+PROFILE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
+_PRESETS_LOCK = threading.RLock()
 
 
 def profile_path(name: str = "") -> Path | None:
@@ -269,7 +270,7 @@ def serialize_profile_toml(profile: dict) -> str:
 
     filters = profile.get("search_filters") if isinstance(profile.get("search_filters"), dict) else {}
     cleaned_filters = {
-        "min_salary_pln": int(round(filters.get("min_salary_pln") or 0)),
+        "min_salary_pln": round(filters.get("min_salary_pln") or 0),
         "seniority": [s.strip().lower() for s in (filters.get("seniority") or []) if isinstance(s, str) and s.strip()],
         "contract_types": [c.strip().lower() for c in (filters.get("contract_types") or []) if isinstance(c, str) and c.strip()],
         "required_keywords": [k.strip() for k in (filters.get("required_keywords") or []) if isinstance(k, str) and k.strip()],
@@ -331,7 +332,7 @@ def load_all_config(profile_name: str = "") -> dict:
     profile["criteria"] = normalize_criteria(profile)
     raw_filters = profile.get("search_filters") if isinstance(profile.get("search_filters"), dict) else {}
     profile["search_filters"] = {
-        "min_salary_pln": int(round(raw_filters.get("min_salary_pln") or 0)),
+        "min_salary_pln": round(raw_filters.get("min_salary_pln") or 0),
         "seniority": list(raw_filters.get("seniority") or []),
         "contract_types": list(raw_filters.get("contract_types") or []),
         "required_keywords": list(raw_filters.get("required_keywords") or []),
@@ -398,18 +399,19 @@ def _presets_file() -> Path:
 
 
 def load_presets() -> dict:
-    presets = copy.deepcopy(BUILTIN_PRESETS)
-    pfile = _presets_file()
-    if pfile.exists():
-        try:
-            custom = json.loads(pfile.read_text(encoding="utf-8"))
-            if isinstance(custom, dict):
-                for name, item in custom.items():
-                    if isinstance(name, str) and isinstance(item, dict):
-                        presets[name] = item
-        except (OSError, json.JSONDecodeError):
-            pass
-    return presets
+    with _PRESETS_LOCK:
+        presets = copy.deepcopy(BUILTIN_PRESETS)
+        pfile = _presets_file()
+        if pfile.exists():
+            try:
+                custom = json.loads(pfile.read_text(encoding="utf-8"))
+                if isinstance(custom, dict):
+                    for name, item in custom.items():
+                        if isinstance(name, str) and isinstance(item, dict):
+                            presets[name] = item
+            except (OSError, json.JSONDecodeError):
+                pass
+        return presets
 
 
 def save_preset(name: str, data: dict) -> list[str]:
@@ -418,22 +420,24 @@ def save_preset(name: str, data: dict) -> list[str]:
         return ["preset name must be 1–60 characters"]
     if name in BUILTIN_PRESETS:
         return [f"cannot overwrite built-in preset {name!r}"]
-    pfile = _presets_file()
-    existing = {}
-    if pfile.exists():
-        try:
-            loaded = json.loads(pfile.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict):
-                existing = loaded
-        except (OSError, json.JSONDecodeError):
-            existing = {}
-    existing[name] = {
-        "description": str(data.get("description") or "Custom user preset")[:200],
-        "criteria": data.get("criteria") if isinstance(data.get("criteria"), dict) else {},
-        "search_filters": data.get("search_filters") if isinstance(data.get("search_filters"), dict) else {},
-        "custom": True,
-    }
-    _atomic_write(pfile, json.dumps(existing, ensure_ascii=False, indent=2) + "\n")
+    with _PRESETS_LOCK:
+        pfile = _presets_file()
+        existing: dict = {}
+        if pfile.exists():
+            try:
+                loaded = json.loads(pfile.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                return [f"could not read {pfile.name} ({exc}); fix or back it up before saving presets"]
+            if not isinstance(loaded, dict):
+                return [f"{pfile.name} must contain a JSON object"]
+            existing = loaded
+        existing[name] = {
+            "description": str(data.get("description") or "Custom user preset")[:200],
+            "criteria": data.get("criteria") if isinstance(data.get("criteria"), dict) else {},
+            "search_filters": data.get("search_filters") if isinstance(data.get("search_filters"), dict) else {},
+            "custom": True,
+        }
+        _atomic_write(pfile, json.dumps(existing, ensure_ascii=False, indent=2) + "\n")
     return []
 
 
@@ -441,17 +445,18 @@ def delete_preset(name: str) -> list[str]:
     name = (name or "").strip()
     if name in BUILTIN_PRESETS:
         return [f"cannot delete built-in preset {name!r}"]
-    pfile = _presets_file()
-    if not pfile.exists():
-        return [f"preset {name!r} not found"]
-    try:
-        existing = json.loads(pfile.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return [f"preset {name!r} not found"]
-    if not isinstance(existing, dict) or name not in existing:
-        return [f"preset {name!r} not found"]
-    del existing[name]
-    _atomic_write(pfile, json.dumps(existing, ensure_ascii=False, indent=2) + "\n")
+    with _PRESETS_LOCK:
+        pfile = _presets_file()
+        if not pfile.exists():
+            return [f"preset {name!r} not found"]
+        try:
+            existing = json.loads(pfile.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return [f"preset {name!r} not found"]
+        if not isinstance(existing, dict) or name not in existing:
+            return [f"preset {name!r} not found"]
+        del existing[name]
+        _atomic_write(pfile, json.dumps(existing, ensure_ascii=False, indent=2) + "\n")
     return []
 
 

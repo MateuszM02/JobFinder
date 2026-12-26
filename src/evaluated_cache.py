@@ -11,17 +11,18 @@ Each machine stores `evaluated_offers.db` outside git, choosing:
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import sqlite3
 import sys
 import time
+from datetime import UTC, datetime
+from pathlib import Path
 
-from utils import norm_url as _norm_url, normalize_job_key_parts
+from utils import norm_url as _norm_url
+from utils import normalize_job_key_parts
 
 CACHE_FILENAME = "evaluated_offers.db"
 CACHE_TTL_DAYS = 60
@@ -106,7 +107,7 @@ def resolve_cache_dir(
     plat = platform_name or sys.platform
 
     if your_data_dir is None or data_root is None:
-        import config_store  # noqa: PLC0415
+        import config_store
 
         your_data_dir = your_data_dir or config_store.your_data_dir()
         data_root = data_root or config_store.data_root()
@@ -149,36 +150,65 @@ def offer_cache_key(offer: dict) -> str:
     return ""
 
 
+_CORRUPT_MARKERS = ("not a database", "malformed", "corrupt", "file is encrypted", "disk image")
+_SIDECAR_SUFFIXES = ("-wal", "-shm", "-journal", ".tmp")
+
+
+def _is_corruption_error(exc: sqlite3.DatabaseError) -> bool:
+    if isinstance(exc, sqlite3.OperationalError):
+        msg = str(exc).lower()
+        return any(m in msg for m in _CORRUPT_MARKERS)
+    return True
+
+
+def _quarantine_db(db_path: Path) -> None:
+    stamp = int(time.time())
+    if db_path.exists():
+        db_path.replace(db_path.with_name(f"{db_path.name}.corrupt.{stamp}"))
+    for suffix in ("-wal", "-shm", "-journal"):
+        sidecar = db_path.with_name(f"{db_path.name}{suffix}")
+        if sidecar.exists():
+            try:
+                sidecar.replace(db_path.with_name(f"{db_path.name}{suffix}.corrupt.{stamp}"))
+            except OSError:
+                pass
+
+
 def _connect(db_path: Path) -> sqlite3.Connection:
     db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn: sqlite3.Connection | None = None
     try:
         conn = sqlite3.connect(db_path, timeout=5.0)
-        conn.execute("PRAGMA journal_mode=DELETE")
         conn.execute("PRAGMA busy_timeout=5000")
+        conn.execute("PRAGMA journal_mode=DELETE")
         conn.executescript(_SCHEMA_SQL)
         return conn
-    except sqlite3.DatabaseError:
-        try:
-            conn.close()  # type: ignore[possibly-undefined]
-        except Exception:
-            pass
-        corrupt = db_path.with_name(f"{db_path.name}.corrupt.{int(time.time())}")
-        if db_path.exists():
-            db_path.replace(corrupt)
+    except sqlite3.DatabaseError as exc:
+        if conn is not None:
+            try:
+                conn.close()
+            except sqlite3.Error:
+                pass
+        if not _is_corruption_error(exc):
+            raise
+        _quarantine_db(db_path)
         conn = sqlite3.connect(db_path, timeout=5.0)
-        conn.execute("PRAGMA journal_mode=DELETE")
         conn.execute("PRAGMA busy_timeout=5000")
+        conn.execute("PRAGMA journal_mode=DELETE")
         conn.executescript(_SCHEMA_SQL)
         return conn
 
 
-def _reconcile_conflicts(conn: sqlite3.Connection, db_path: Path) -> None:
-    """Merge newer rows from backup321 *.conflict* copies, then clean up conflict files."""
+def _reconcile_conflicts(conn: sqlite3.Connection, db_path: Path) -> list[Path]:
+    """Merge newer rows from backup321 *.conflict* copies. Returns files safe to delete after commit."""
     try:
         conflicts = sorted(db_path.parent.glob(f"{db_path.name}.conflict*"))
     except OSError:
-        return
+        return []
+    to_delete: list[Path] = []
     for conflict in conflicts:
+        if any(conflict.name.endswith(s) for s in _SIDECAR_SUFFIXES):
+            continue
         try:
             is_f = conflict.is_file()
         except OSError:
@@ -188,7 +218,7 @@ def _reconcile_conflicts(conn: sqlite3.Connection, db_path: Path) -> None:
         other = None
         reconciled = False
         try:
-            other = sqlite3.connect(f"{conflict.resolve().as_uri()}?mode=ro", uri=True, timeout=2.0)
+            other = sqlite3.connect(f"{conflict.resolve().as_uri()}?mode=ro&immutable=1", uri=True, timeout=2.0)
             rows = other.execute(
                 "SELECT scope_key, offer_key, company, title, url, evaluated_at FROM evaluated_offers"
             ).fetchall()
@@ -210,21 +240,27 @@ def _reconcile_conflicts(conn: sqlite3.Connection, db_path: Path) -> None:
                     (str(scope_key), str(offer_key), str(company or ""), str(title or ""), str(url or ""), ts_val),
                 )
             reconciled = True
-        except sqlite3.DatabaseError:
-            reconciled = True  # corrupt conflict artifact: safe to drop
+        except sqlite3.DatabaseError as exc:
+            reconciled = _is_corruption_error(exc)  # drop only truly corrupt conflict artifacts
         except OSError:
             reconciled = False
         finally:
             if other is not None:
                 try:
                     other.close()
-                except Exception:
+                except sqlite3.Error:
                     pass
-            if reconciled:
-                try:
-                    conflict.unlink(missing_ok=True)
-                except OSError:
-                    pass
+        if reconciled:
+            to_delete.append(conflict)
+    return to_delete
+
+
+def _unlink_after_commit(paths: list[Path]) -> None:
+    for p in paths:
+        try:
+            p.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def _prune_expired(conn: sqlite3.Connection, *, now: float, ttl_days: int) -> int:
@@ -252,9 +288,10 @@ def filter_cached_offers(
 
     conn = _connect(db_path)
     try:
-        _reconcile_conflicts(conn, db_path)
+        to_delete = _reconcile_conflicts(conn, db_path)
         expired_removed = _prune_expired(conn, now=ts_now, ttl_days=ttl_days)
         conn.commit()
+        _unlink_after_commit(to_delete)
         rows = conn.execute("SELECT offer_key, url FROM evaluated_offers").fetchall()
         cached_keys = {r[0] for r in rows if r[0]}
         cached_urls = {u for _, raw_u in rows if (u := _norm_url(str(raw_u or "")))}
@@ -273,6 +310,43 @@ def filter_cached_offers(
     return kept, skipped, expired_removed, len(cached_keys)
 
 
+_UPSERT_SQL = """
+INSERT INTO evaluated_offers (scope_key, offer_key, company, title, url, evaluated_at)
+VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT(scope_key, offer_key) DO UPDATE SET
+    company = CASE WHEN excluded.evaluated_at >= evaluated_offers.evaluated_at THEN excluded.company ELSE evaluated_offers.company END,
+    title = CASE WHEN excluded.evaluated_at >= evaluated_offers.evaluated_at THEN excluded.title ELSE evaluated_offers.title END,
+    url = CASE WHEN excluded.evaluated_at >= evaluated_offers.evaluated_at THEN excluded.url ELSE evaluated_offers.url END,
+    evaluated_at = MAX(evaluated_offers.evaluated_at, excluded.evaluated_at)
+"""
+
+
+def _record_rows(db_path: Path, rows: list[tuple[str, str, str, str, str, float]], *, prune_now: float, ttl_days: int) -> None:
+    conn = _connect(db_path)
+    try:
+        to_delete = _reconcile_conflicts(conn, db_path)
+        _prune_expired(conn, now=prune_now, ttl_days=ttl_days)
+        conn.executemany(_UPSERT_SQL, rows)
+        conn.commit()
+        _unlink_after_commit(to_delete)
+    finally:
+        conn.close()
+
+
+def _offer_to_row(offer: dict, ts_val: float) -> tuple[str, str, str, str, str, float] | None:
+    key = offer_cache_key(offer)
+    if not key:
+        return None
+    return (
+        GLOBAL_SCOPE_KEY,
+        key,
+        str(offer.get("firma") or ""),
+        str(offer.get("stanowisko") or ""),
+        str(offer.get("link") or offer.get("id") or ""),
+        ts_val,
+    )
+
+
 def record_evaluated_offers(
     offers: list[dict],
     profile: dict | None = None,
@@ -289,41 +363,11 @@ def record_evaluated_offers(
     db_path = Path(cache_path) if cache_path is not None else cache_db_path()
     ts_now = float(time.time() if now is None else now)
 
-    rows = []
-    for offer in offers:
-        key = offer_cache_key(offer)
-        if not key:
-            continue
-        rows.append((
-            GLOBAL_SCOPE_KEY,
-            key,
-            str(offer.get("firma") or ""),
-            str(offer.get("stanowisko") or ""),
-            str(offer.get("link") or offer.get("id") or ""),
-            ts_now,
-        ))
+    rows = [row for offer in offers if (row := _offer_to_row(offer, ts_now)) is not None]
     if not rows:
         return 0
 
-    conn = _connect(db_path)
-    try:
-        _reconcile_conflicts(conn, db_path)
-        _prune_expired(conn, now=ts_now, ttl_days=ttl_days)
-        conn.executemany(
-            """
-            INSERT INTO evaluated_offers (scope_key, offer_key, company, title, url, evaluated_at)
-            VALUES (?, ?, ?, ?, ?, ?)
-            ON CONFLICT(scope_key, offer_key) DO UPDATE SET
-                company = excluded.company,
-                title = excluded.title,
-                url = excluded.url,
-                evaluated_at = excluded.evaluated_at
-            """,
-            rows,
-        )
-        conn.commit()
-    finally:
-        conn.close()
+    _record_rows(db_path, rows, prune_now=ts_now, ttl_days=ttl_days)
     return len(rows)
 
 
@@ -390,13 +434,13 @@ def _timestamp_from_path(path: Path) -> float:
     name = path.name
     if m := _REPORT_STAMP_RE.search(name):
         try:
-            dt = datetime.strptime(f"{m.group(1)}_{m.group(2)}", "%Y%m%d_%H%M%S").replace(tzinfo=timezone.utc)
+            dt = datetime.strptime(f"{m.group(1)}_{m.group(2)}", "%Y%m%d_%H%M%S").replace(tzinfo=UTC)
             return dt.timestamp()
         except ValueError:
             pass
     if m := _MD_DATE_RE.search(name):
         try:
-            dt = datetime.strptime(m.group(1), "%Y-%m-%d").replace(hour=12, tzinfo=timezone.utc)
+            dt = datetime.strptime(m.group(1), "%Y-%m-%d").replace(hour=12, tzinfo=UTC)
             return dt.timestamp()
         except ValueError:
             pass
@@ -457,23 +501,26 @@ def seed_from_paths(
     *,
     cache_path: Path | None = None,
     ttl_days: int = CACHE_TTL_DAYS,
+    now: float | None = None,
 ) -> dict[str, int]:
-    """Seed `evaluated_offers.db` from existing `.txt` reports and `.md` application logs."""
+    """Seed `evaluated_offers.db` from existing `.txt` reports and `.md` application logs in one transaction."""
     by_file = 0
-    total_offers = 0
+    rows: list[tuple[str, str, str, str, str, float]] = []
     for src in paths:
         p = Path(src)
         if not p.is_file():
             continue
         text = p.read_text(encoding="utf-8", errors="replace")
-        if p.suffix.lower() == ".md":
-            parsed = parse_applications_md(text)
-        else:
-            parsed = parse_report_txt(text)
+        parsed = parse_applications_md(text) if p.suffix.lower() == ".md" else parse_report_txt(text)
         if not parsed:
             continue
         ts = _timestamp_from_path(p)
-        written = record_evaluated_offers(parsed, cache_path=cache_path, now=ts, ttl_days=ttl_days)
-        total_offers += written
-        by_file += 1
-    return {"files_loaded": by_file, "offers_recorded": total_offers}
+        file_rows = [row for offer in parsed if (row := _offer_to_row(offer, ts)) is not None]
+        if file_rows:
+            rows.extend(file_rows)
+            by_file += 1
+    if rows:
+        db_path = Path(cache_path) if cache_path is not None else cache_db_path()
+        prune_now = float(time.time() if now is None else now)
+        _record_rows(db_path, rows, prune_now=prune_now, ttl_days=ttl_days)
+    return {"files_loaded": by_file, "offers_recorded": len(rows)}

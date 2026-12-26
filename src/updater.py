@@ -6,16 +6,18 @@ Mirrors backup321's version/update lifecycle using only the Python standard libr
 - Updates JobFinder (and dependencies/IntelligentWebScrapper) via git with --dry-run / --force
 - Displays dynamic release notes from CHANGELOG.md (or git log) after updating
 """
-from datetime import datetime, timezone
-from importlib.metadata import PackageNotFoundError, version as pkg_version
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 import tomllib
+from collections.abc import Callable
+from datetime import UTC, datetime
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as pkg_version
+from pathlib import Path
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 
@@ -129,10 +131,10 @@ def write_installed_version_info(repo_root: Path = PROJECT_DIR) -> dict[str, str
         "commit": info["commit"],
         "branch": info["branch"],
         "projectPath": info["projectPath"],
-        "installedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "installedAt": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     target = installed_meta_path()
-    from utils import atomic_write_text  # noqa: PLC0415
+    from utils import atomic_write_text
 
     atomic_write_text(target, json.dumps(payload, indent=2) + "\n", prefix=".installed_")
     return payload
@@ -275,8 +277,14 @@ def show_version(repo_root: Path = PROJECT_DIR) -> int:
     return 0
 
 
-def _git(git_exe: str, repo_root: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([git_exe, "-C", str(repo_root), *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
+def _git(git_exe: str, repo_root: Path, *args: str, timeout: int = 60) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(
+            [git_exe, "-C", str(repo_root), *args],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess([git_exe, *args], 124, "", f"git {args[0] if args else ''} timed out after {timeout}s")
 
 
 def _git_output(res: subprocess.CompletedProcess[str]) -> str:
@@ -338,19 +346,16 @@ def _print_release_notes(git_exe: str, repo_root: Path, prev_ver: str, prev_sha:
         print("\n".join(lines))
 
 
-def _run_installer(repo_root: Path, force: bool = False) -> bool:
-    """Re-run install.sh / install.ps1 (or JOB_FINDER_TEST_INSTALLER in tests)."""
-    test_installer = os.environ.get("JOB_FINDER_TEST_INSTALLER", "").strip()
-    if test_installer:
-        if test_installer.lower().endswith(".ps1"):
-            cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", test_installer, str(repo_root)]
-        elif test_installer.lower().endswith(".py"):
-            cmd = [sys.executable, test_installer, str(repo_root)]
-        else:
-            cmd = ["/bin/sh", test_installer, str(repo_root)]
-        if force:
-            cmd.append("--force")
-    elif sys.platform.startswith("win"):
+def _run_installer(
+    repo_root: Path,
+    force: bool = False,
+    *,
+    installer_runner: Callable[[Path, bool], bool] | None = None,
+) -> bool | str:
+    """Re-run install.sh / install.ps1 (returns 'deferred' on Windows when launched in a new window)."""
+    if installer_runner is not None:
+        return bool(installer_runner(repo_root, force))
+    if sys.platform.startswith("win"):
         ps1 = repo_root / "install.ps1"
         if not ps1.is_file():
             print(f"job-finder: error: installer not found at {ps1}", file=sys.stderr)
@@ -363,27 +368,42 @@ def _run_installer(repo_root: Path, force: bool = False) -> bool:
         subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script],
                          cwd=str(repo_root), creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0x10))
         print("update: the installer opens in a new window as soon as job-finder exits.")
-        return True
-    else:
-        sh_path = repo_root / "install.sh"
-        if not sh_path.is_file():
-            print(f"job-finder: error: installer not found at {sh_path}", file=sys.stderr)
-            return False
-        cmd = ["/bin/sh", str(sh_path)]
-
-    res = subprocess.run(cmd, cwd=str(repo_root))
+        return "deferred"
+    sh_path = repo_root / "install.sh"
+    if not sh_path.is_file():
+        print(f"job-finder: error: installer not found at {sh_path}", file=sys.stderr)
+        return False
+    try:
+        res = subprocess.run(["/bin/sh", str(sh_path)], cwd=str(repo_root), timeout=300, check=False)
+    except subprocess.TimeoutExpired:
+        print("job-finder: error: installer timed out after 300s", file=sys.stderr)
+        return False
     return res.returncode == 0
 
 
-def _apply_installer_and_record(repo_root: Path, *, force: bool = False, fail_msg: str = "running the installer failed.") -> int:
-    if not _run_installer(repo_root, force=force):
+def _apply_installer_and_record(
+    repo_root: Path,
+    *,
+    force: bool = False,
+    fail_msg: str = "running the installer failed.",
+    installer_runner: Callable[[Path, bool], bool] | None = None,
+) -> int:
+    outcome = _run_installer(repo_root, force=force, installer_runner=installer_runner)
+    if not outcome:
         print(f"job-finder: error: {fail_msg}", file=sys.stderr)
         return 1
-    write_installed_version_info(repo_root)
+    if outcome != "deferred":
+        write_installed_version_info(repo_root)
     return 0
 
 
-def run_update(repo_root: Path = PROJECT_DIR, *, dry_run: bool = False, force: bool = False) -> int:
+def run_update(
+    repo_root: Path = PROJECT_DIR,
+    *,
+    dry_run: bool = False,
+    force: bool = False,
+    installer_runner: Callable[[Path, bool], bool] | None = None,
+) -> int:
     """Update JobFinder (and IntelligentWebScraper) from git, matching backup321 update semantics."""
     git_exe = shutil.which("git")
     if not git_exe:
@@ -433,7 +453,7 @@ def run_update(repo_root: Path = PROJECT_DIR, *, dry_run: bool = False, force: b
             if reset.returncode != 0:
                 print(f"job-finder: error: git reset failed: {_git_output(reset)}", file=sys.stderr)
                 return 1
-            return _apply_installer_and_record(repo_root, force=True, fail_msg="update pulled, but re-running the installer failed.")
+            return _apply_installer_and_record(repo_root, force=True, fail_msg="update pulled, but re-running the installer failed.", installer_runner=installer_runner)
         if scraper_behind > 0:
             if dry_run:
                 print(f"dry-run: JobFinder is already on newest version (v{cur['version']}, commit {short_head}), but IntelligentWebScraper has {scraper_behind} update(s):")
@@ -442,7 +462,7 @@ def run_update(repo_root: Path = PROJECT_DIR, *, dry_run: bool = False, force: b
                 print("dry-run: would run platform installer to update IntelligentWebScraper (no files changed)")
                 return 0
             print(f"update: JobFinder is up to date (v{cur['version']}, commit {short_head}); updating IntelligentWebScraper ({scraper_behind} commit(s))...")
-            return _apply_installer_and_record(repo_root, force=force)
+            return _apply_installer_and_record(repo_root, force=force, installer_runner=installer_runner)
         needs_helper_refresh = bool(inst and check_version_mismatch(cur, inst))
         if force or needs_helper_refresh:
             reason = "refreshing helpers" if not needs_helper_refresh else "refreshing out-of-sync helpers"
@@ -450,7 +470,7 @@ def run_update(repo_root: Path = PROJECT_DIR, *, dry_run: bool = False, force: b
                 print(f"dry-run: already at newest commit v{cur['version']} ({short_head}); would {reason}")
                 return 0
             print(f"update: already at newest commit v{cur['version']} ({short_head}); {reason}...")
-            return _apply_installer_and_record(repo_root, force=force, fail_msg="refreshing the installer failed.")
+            return _apply_installer_and_record(repo_root, force=force, fail_msg="refreshing the installer failed.", installer_runner=installer_runner)
         print(f"No need to update — already on newest version (v{cur['version']}, commit {short_head}).")
         return 0
 
@@ -478,4 +498,4 @@ def run_update(repo_root: Path = PROJECT_DIR, *, dry_run: bool = False, force: b
     new_ver = get_app_version_info(repo_root)
     print(f"update: updated repository from v{cur['version']} ({short_head}) to v{new_ver['version']} ({new_ver['commit'] or short_remote})")
     _print_release_notes(git_exe, repo_root, cur["version"], short_head, new_ver)
-    return _apply_installer_and_record(repo_root, force=force, fail_msg=f"updated files to v{new_ver['version']} ({new_ver['commit'] or short_remote}), but installer failed. Re-run install.sh / install.ps1 manually.")
+    return _apply_installer_and_record(repo_root, force=force, fail_msg=f"updated files to v{new_ver['version']} ({new_ver['commit'] or short_remote}), but installer failed. Re-run install.sh / install.ps1 manually.", installer_runner=installer_runner)

@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 import re
 import tempfile
 import unicodedata
+from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 _JOB_KEY_TOK_RE = re.compile(r"[\w+#]+")
@@ -18,6 +18,11 @@ def atomic_write_text(path: Path, text: str, *, prefix: str | None = None, suffi
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text)
+            f.flush()
+            try:
+                os.fsync(f.fileno())
+            except OSError:
+                pass
         os.replace(tmp_name, path)
     except Exception:
         try:
