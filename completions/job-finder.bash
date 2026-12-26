@@ -3,8 +3,11 @@
 _job_finder_completions() {
   local cur prev cmd
   COMPREPLY=()
-  cur="${COMP_WORDS[COMP_CWORD]}"
-  prev="${COMP_WORDS[COMP_CWORD-1]}"
+  cur="${COMP_WORDS[COMP_CWORD]:-}"
+  prev=""
+  if (( COMP_CWORD > 0 )); then
+    prev="${COMP_WORDS[COMP_CWORD-1]:-}"
+  fi
 
   local commands="help version update doctor config web"
   local pipeline_flags="-h --help --cli --profile --websites --offers-to-scrape --batch --offers-in-report --offers-in-list --min-offers-for-report --max-pages-per-board --preselection-model --analysis-model"
@@ -23,7 +26,7 @@ _job_finder_completions() {
     return 0
   fi
 
-  cmd="${COMP_WORDS[1]}"
+  cmd="${COMP_WORDS[1]:-}"
   case "$cmd" in
     help|version|doctor)
       COMPREPLY=( $(compgen -W "-h --help" -- "$cur") )
@@ -37,17 +40,17 @@ _job_finder_completions() {
       elif (( COMP_CWORD == 2 )); then
         COMPREPLY=( $(compgen -W "$config_actions" -- "$cur") )
       elif (( COMP_CWORD == 3 )); then
-        if [[ "${COMP_WORDS[2]}" == "reset" ]]; then
+        if [[ "${COMP_WORDS[2]:-}" == "reset" ]]; then
           COMPREPLY=( $(compgen -W "$config_keys all" -- "$cur") )
-        elif [[ "${COMP_WORDS[2]}" == "get" || "${COMP_WORDS[2]}" == "set" ]]; then
+        elif [[ "${COMP_WORDS[2]:-}" == "get" || "${COMP_WORDS[2]:-}" == "set" ]]; then
           COMPREPLY=( $(compgen -W "$config_keys" -- "$cur") )
         fi
-      elif (( COMP_CWORD == 4 )) && [[ "${COMP_WORDS[2]}" == "set" ]]; then
-        if [[ "${COMP_WORDS[3]}" == criteria.*.mode ]]; then
+      elif (( COMP_CWORD == 4 )) && [[ "${COMP_WORDS[2]:-}" == "set" ]]; then
+        if [[ "${COMP_WORDS[3]:-}" == criteria.*.mode ]]; then
           COMPREPLY=( $(compgen -W "preference mandatory" -- "$cur") )
-        elif [[ "${COMP_WORDS[3]}" == "criteria.technologie.match_mode" ]]; then
+        elif [[ "${COMP_WORDS[3]:-}" == "criteria.technologie.match_mode" ]]; then
           COMPREPLY=( $(compgen -W "any min all" -- "$cur") )
-        elif [[ "${COMP_WORDS[3]}" == llm.* ]]; then
+        elif [[ "${COMP_WORDS[3]:-}" == llm.* ]]; then
           COMPREPLY=( $(compgen -W "fast strong" -- "$cur") )
         fi
       fi

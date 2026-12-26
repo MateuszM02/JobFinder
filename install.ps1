@@ -93,25 +93,42 @@ if ($LASTEXITCODE -ne 0) { throw "uv tool install failed" }
 uv tool update-shell
 Remove-Item -LiteralPath (Join-Path $here ".venv") -Recurse -Force -ErrorAction SilentlyContinue   # used by versions before the command
 
-# Install PowerShell tab-completions ("job-finder <Tab>").
+# Install PowerShell tab-completions ("job-finder <Tab>") into PS 5.1 & PS 7 profiles.
 $completerPath = Join-Path $here "completions\job-finder-completer.ps1"
 if (Test-Path -LiteralPath $completerPath) {
-    $profiles = @($PROFILE)
-    if ($PROFILE.CurrentUserAllHosts) { $profiles += $PROFILE.CurrentUserAllHosts }
-    $targetProfile = $profiles | Select-Object -First 1
-    if ($targetProfile) {
+    $escapedCompleter = $completerPath.Replace("'", "''")
+    $utf8NoBom = New-Object System.Text.UTF8Encoding $false
+    $docs = [Environment]::GetFolderPath("MyDocuments")
+    $candidateProfiles = @($PROFILE)
+    if ($docs) {
+        $candidateProfiles += (Join-Path $docs "PowerShell\Microsoft.PowerShell_profile.ps1")
+        $candidateProfiles += (Join-Path $docs "WindowsPowerShell\Microsoft.PowerShell_profile.ps1")
+    }
+    $targetProfiles = @($candidateProfiles | Where-Object { $_ } | Select-Object -Unique)
+    foreach ($targetProfile in $targetProfiles) {
         $profDir = Split-Path -Parent $targetProfile
         if ($profDir -and -not (Test-Path -LiteralPath $profDir)) { New-Item -ItemType Directory -Force -Path $profDir | Out-Null }
-        $existingProf = if (Test-Path -LiteralPath $targetProfile) { Get-Content -LiteralPath $targetProfile -Raw } else { "" }
+        $existingProf = if (Test-Path -LiteralPath $targetProfile) { Get-Content -LiteralPath $targetProfile -Raw -ErrorAction SilentlyContinue } else { "" }
+        if ($null -eq $existingProf) { $existingProf = "" }
         $cleanedProf = [regex]::Replace($existingProf, "(?ms)\r?\n?# >>> job-finder completion >>>.*?# <<< job-finder completion <<<\r?\n?", "`n")
-        $block = "`n# >>> job-finder completion >>>`nif (Test-Path -LiteralPath '$completerPath') { . '$completerPath' }`n# <<< job-finder completion <<<`n"
-        Set-Content -LiteralPath $targetProfile -Value ($cleanedProf.TrimEnd() + $block) -Encoding UTF8
+        $block = "`n# >>> job-finder completion >>>`nif (Test-Path -LiteralPath '$escapedCompleter') { . '$escapedCompleter' }`n# <<< job-finder completion <<<`n"
+        [System.IO.File]::WriteAllText($targetProfile, ($cleanedProf.TrimEnd() + $block), $utf8NoBom)
     }
 }
 
-$jfPy = Join-Path $env:USERPROFILE "uv\tools\job-finder\Scripts\python.exe"
-if (-not (Test-Path -LiteralPath $jfPy)) { $jfPy = Join-Path $env:APPDATA "uv\tools\job-finder\Scripts\python.exe" }
-if (-not (Test-Path -LiteralPath $jfPy)) {
+$jfPy = $null
+if (Test-Command uv) {
+    $uvToolDir = "$(uv tool dir)".Trim()
+    if ($LASTEXITCODE -eq 0 -and $uvToolDir) {
+        $candidatePy = Join-Path $uvToolDir "job-finder\Scripts\python.exe"
+        if (Test-Path -LiteralPath $candidatePy) { $jfPy = $candidatePy }
+    }
+}
+if (-not $jfPy) {
+    $fallbackPy = Join-Path $env:APPDATA "uv\tools\job-finder\Scripts\python.exe"
+    if (Test-Path -LiteralPath $fallbackPy) { $jfPy = $fallbackPy }
+}
+if (-not $jfPy) {
     $pyCmd = Get-Command python -ErrorAction SilentlyContinue
     if ($pyCmd) { $jfPy = $pyCmd.Source }
 }
@@ -122,7 +139,12 @@ import json, os, pathlib, sys
 import updater
 root = pathlib.Path(sys.argv[1])
 prev_raw = os.environ.get('JOB_FINDER_PREV_META', '').strip()
-prev = json.loads(prev_raw) if prev_raw else {}
+prev = {}
+if prev_raw:
+    try:
+        prev = json.loads(prev_raw)
+    except ValueError:
+        prev = {}
 cur = updater.write_installed_version_info(root)
 prev_ver = str(prev.get('version') or '')
 prev_sha = str(prev.get('commit') or '')
@@ -146,6 +168,7 @@ if notes and (not prev_ver or prev_ver != cur['version']):
     $env:JOB_FINDER_INSTALL_PY = $pyCode
     $env:JOB_FINDER_PREV_META = $prevMetaJson
     & $jfPy -c "import os; exec(os.environ['JOB_FINDER_INSTALL_PY'])" $here
+    if ($LASTEXITCODE -ne 0) { Write-Warning "Could not record installed version metadata (exit code $LASTEXITCODE)." }
     Remove-Item Env:JOB_FINDER_INSTALL_PY, Env:JOB_FINDER_PREV_META -ErrorAction SilentlyContinue
 }
 

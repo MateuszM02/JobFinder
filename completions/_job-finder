@@ -106,8 +106,9 @@ _job_finder() {
     '--analysis-model:final report AI model'
   )
 
-  local cur="${words[CURRENT]}"
-  local prev="${words[CURRENT-1]}"
+  local cur="${words[CURRENT]:-}"
+  local prev=""
+  (( CURRENT > 1 )) && prev="${words[CURRENT-1]:-}"
 
   if (( CURRENT == 2 )); then
     if [[ "$cur" == -* ]]; then
@@ -121,7 +122,7 @@ _job_finder() {
     return
   fi
 
-  local cmd="${words[2]}"
+  local cmd="${words[2]:-}"
   case "$cmd" in
     help|version|doctor)
       local -a info_flags=('-h:show help and exit' '--help:show help and exit')
@@ -144,17 +145,17 @@ _job_finder() {
       elif (( CURRENT == 3 )); then
         _describe -t actions 'config action' config_actions
       elif (( CURRENT == 4 )); then
-        if [[ "${words[3]}" == "reset" ]]; then
+        if [[ "${words[3]:-}" == "reset" ]]; then
           _describe -t keys 'config key' config_reset_keys
-        elif [[ "${words[3]}" == (get|set) ]]; then
+        elif [[ "${words[3]:-}" == (get|set) ]]; then
           _describe -t keys 'config key' config_keys
         fi
-      elif (( CURRENT == 5 )) && [[ "${words[3]}" == "set" ]]; then
-        if [[ "${words[4]}" == criteria.*.mode ]]; then
+      elif (( CURRENT == 5 )) && [[ "${words[3]:-}" == "set" ]]; then
+        if [[ "${words[4]:-}" == criteria.*.mode ]]; then
           _describe -t modes 'criterion mode' mode_values
-        elif [[ "${words[4]}" == "criteria.technologie.match_mode" ]]; then
+        elif [[ "${words[4]:-}" == "criteria.technologie.match_mode" ]]; then
           _describe -t match_modes 'technology match_mode' tech_match_values
-        elif [[ "${words[4]}" == llm.* ]]; then
+        elif [[ "${words[4]:-}" == llm.* ]]; then
           local -a models=('fast:provider fast tier' 'strong:provider strong tier')
           _describe -t models 'model' models
         fi

@@ -5,15 +5,20 @@ JobFinder validators without mutating any user files or invoking any LLM.
 """
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tomllib
+from pathlib import Path
 
 import config_store
 from criteria_engine import normalize_criteria
-from updater import PROJECT_DIR, check_version_mismatch, get_app_version_info, load_installed_version_info
+from updater import (
+    PROJECT_DIR,
+    check_version_mismatch,
+    get_app_version_info,
+    load_installed_version_info,
+)
 
 _GREEN = "\033[32m"
 _YELLOW = "\033[33m"
@@ -34,7 +39,7 @@ def _first_line(text: str) -> str:
 
 def _run_probe(cmd: list[str], timeout: int = 15) -> tuple[bool, str]:
     try:
-        res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+        res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False)
         out = (res.stdout or "") + ("\n" + res.stderr if res.stderr else "")
         return res.returncode == 0, out.strip()
     except (OSError, subprocess.SubprocessError) as exc:
@@ -65,13 +70,15 @@ def _completion_status() -> tuple[str, str]:
             home / "Documents" / "PowerShell" / "Microsoft.PowerShell_profile.ps1",
             home / "Documents" / "WindowsPowerShell" / "Microsoft.PowerShell_profile.ps1",
         ]
-        try:   # install.ps1 writes to $PROFILE, which is elsewhere when Documents is redirected (e.g. to OneDrive)
-            shown = subprocess.run(["powershell", "-NoProfile", "-Command", "$PROFILE"],
-                                   capture_output=True, text=True, timeout=20).stdout.strip()
-            candidates += [Path(shown)] if shown else []
-        except (OSError, subprocess.SubprocessError):
-            pass
-        for prof in candidates:
+        for shell_exe in ("powershell", "pwsh"):
+            try:   # install.ps1 writes to $PROFILE, which is elsewhere when Documents is redirected (e.g. to OneDrive)
+                shown = subprocess.run([shell_exe, "-NoProfile", "-Command", "$PROFILE"],
+                                       capture_output=True, text=True, timeout=20, check=False).stdout.strip()
+                if shown:
+                    candidates.append(Path(shown))
+            except (OSError, subprocess.SubprocessError):
+                pass
+        for prof in dict.fromkeys(candidates):
             try:
                 if prof.is_file() and "job-finder-completer.ps1" in prof.read_text(encoding="utf-8", errors="replace"):
                     return "OK", f"PowerShell completion registered ({prof})"
@@ -86,7 +93,9 @@ def _completion_status() -> tuple[str, str]:
             found.append(str(zshrc))
     except OSError:
         pass
-    bash_comp = home / ".local" / "share" / "bash-completion" / "completions" / "job-finder"
+    xdg_data = os.environ.get("XDG_DATA_HOME", "").strip()
+    data_base = Path(xdg_data) if xdg_data else (home / ".local" / "share")
+    bash_comp = data_base / "bash-completion" / "completions" / "job-finder"
     if bash_comp.exists():
         found.append(str(bash_comp))
     if found:
@@ -106,7 +115,7 @@ def _check_environment(repo_root: Path, report) -> None:
         report("OK", "version", cur["display"])
 
     py_ver = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
-    if sys.version_info >= (3, 11):
+    if sys.version_info >= (3, 11):  # noqa: UP036 - runtime guard shown by `job-finder doctor`
         report("OK", "python", f"Python {py_ver} ({sys.executable})")
     else:
         report("FAIL", "python", f"Python {py_ver} is too old; JobFinder requires >= 3.11")
@@ -204,7 +213,7 @@ def _check_storage_and_completions(yd: Path, settings_ok: bool, settings_data: d
         except (OSError, json.JSONDecodeError) as exc:
             report("FAIL", "cache", f"corrupt schema_cache.json: {exc}")
 
-    from evaluated_cache import CACHE_TTL_DAYS, cache_stats  # noqa: PLC0415
+    from evaluated_cache import CACHE_TTL_DAYS, cache_stats
 
     configured_cache = (settings_data.get("offer_cache_dir") or "") if settings_ok else ""
     oc = cache_stats(configured_dir=configured_cache)

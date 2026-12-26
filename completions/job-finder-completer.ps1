@@ -81,7 +81,11 @@ Register-ArgumentCompleter -Native -CommandName @('job-finder', 'jobFinder') -Sc
                 }
             }
             default {
-                $prev = if ($tokens.Count -ge 2) { $tokens[$tokens.Count - 2] } else { '' }
+                $prev = if ($isNewArg) {
+                    if ($tokens.Count -ge 1) { $tokens[$tokens.Count - 1] } else { '' }
+                } else {
+                    if ($tokens.Count -ge 2) { $tokens[$tokens.Count - 2] } else { '' }
+                }
                 if ($prev -in '--preselection-model', '--analysis-model') {
                     $candidates = @('fast', 'strong')
                 } else {

@@ -18,8 +18,11 @@
 #   INTELLIGENT_WEB_SCRAPER_* are passed on to IntelligentWebScraper's installer (see its install.sh)
 set -eu
 
-tool_bin="$HOME/.local/bin"
+tool_bin="${XDG_BIN_HOME:-$HOME/.local/bin}"
 PATH="$tool_bin:$PATH"
+for hb in /opt/homebrew/bin /usr/local/bin; do
+  [ -d "$hb" ] && PATH="$PATH:$hb"
+done
 export PATH
 scraper_repo="${JOB_FINDER_SCRAPER_REPO:-https://github.com/MateuszM02/IntelligentWebScrapper}"
 
@@ -107,11 +110,14 @@ bash_comp_dir="${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion/completions"
 mkdir -p "$zsh_site_dir" "$bash_comp_dir"
 ln -sf "$here/completions/_job-finder" "$zsh_site_dir/_job-finder"
 ln -sf "$here/completions/job-finder.bash" "$bash_comp_dir/job-finder"
+ln -sf "$here/completions/job-finder.bash" "$bash_comp_dir/jobFinder"
 
 zshrc="$HOME/.zshrc"
-touch "$zshrc"
-if grep -Fq "# >>> job-finder completion >>>" "$zshrc" 2>/dev/null; then
-  awk '/^# >>> job-finder completion >>>$/{skip=1;next}/^# <<< job-finder completion <<<$/{skip=0;next}!skip' "$zshrc" > "$zshrc.job-finder.tmp" && mv "$zshrc.job-finder.tmp" "$zshrc"
+[ -e "$zshrc" ] || [ -L "$zshrc" ] || : > "$zshrc"
+if [ -f "$zshrc" ] && grep -Fq "# >>> job-finder completion >>>" "$zshrc" 2>/dev/null && grep -Fq "# <<< job-finder completion <<<" "$zshrc" 2>/dev/null; then
+  tmp_rc="${zshrc}.job-finder.tmp.$$"
+  awk '/^# >>> job-finder completion >>>$/{skip=1;next}/^# <<< job-finder completion <<<$/{skip=0;next}!skip' "$zshrc" > "$tmp_rc" && cat "$tmp_rc" > "$zshrc"
+  rm -f "$tmp_rc"
 fi
 cat >> "$zshrc" <<EOF
 
@@ -127,8 +133,15 @@ EOF
 rm -f "$HOME"/.zcompdump* 2>/dev/null || true
 
 # Record installed version metadata and show upgrade notes cleanly.
-jf_py="$HOME/.local/share/uv/tools/job-finder/bin/python"
-[ -x "$jf_py" ] || jf_py="$(command -v python3 2>/dev/null || true)"
+uv_tool_dir="$(uv tool dir 2>/dev/null || true)"
+jf_py=""
+if [ -n "$uv_tool_dir" ] && [ -x "$uv_tool_dir/job-finder/bin/python" ]; then
+  jf_py="$uv_tool_dir/job-finder/bin/python"
+elif [ -x "$HOME/.local/share/uv/tools/job-finder/bin/python" ]; then
+  jf_py="$HOME/.local/share/uv/tools/job-finder/bin/python"
+else
+  jf_py="$(command -v python3 2>/dev/null || true)"
+fi
 if [ -n "$jf_py" ] && [ -x "$jf_py" ]; then
   PYTHONPATH="$here/src" "$jf_py" - "$here" "$PREV_META_BACKUP" <<'PYEOF'
 import json, pathlib, sys

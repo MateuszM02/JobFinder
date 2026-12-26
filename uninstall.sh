@@ -42,20 +42,23 @@ remove_environment() {
     uv tool uninstall job-finder || true
   fi
   bin_dir="${XDG_BIN_HOME:-$HOME/.local/bin}"
-  delete "$bin_dir/job-finder" "$bin_dir/jobFinder"
+  delete "$bin_dir/job-finder" "$bin_dir/jobFinder" "$bin_dir/job-finder-web"
   zsh_site_link="${XDG_DATA_HOME:-$HOME/.local/share}/zsh/site-functions/_job-finder"
-  bash_comp_link="${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion/completions/job-finder"
-  delete "$zsh_site_link" "$bash_comp_link"
-  if [ -f "$HOME/.zshrc" ] && grep -Fq "# >>> job-finder completion >>>" "$HOME/.zshrc" 2>/dev/null; then
-    awk '/^# >>> job-finder completion >>>$/{skip=1;next}/^# <<< job-finder completion <<<$/{skip=0;next}!skip' "$HOME/.zshrc" > "$HOME/.zshrc.job-finder.tmp" && mv "$HOME/.zshrc.job-finder.tmp" "$HOME/.zshrc"
+  bash_comp_dir="${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion/completions"
+  delete "$zsh_site_link" "$bash_comp_dir/job-finder" "$bash_comp_dir/jobFinder"
+  if [ -f "$HOME/.zshrc" ] && grep -Fq "# >>> job-finder completion >>>" "$HOME/.zshrc" 2>/dev/null && grep -Fq "# <<< job-finder completion <<<" "$HOME/.zshrc" 2>/dev/null; then
+    tmp_rc="$HOME/.zshrc.job-finder.tmp.$$"
+    awk '/^# >>> job-finder completion >>>$/{skip=1;next}/^# <<< job-finder completion <<<$/{skip=0;next}!skip' "$HOME/.zshrc" > "$tmp_rc" && cat "$tmp_rc" > "$HOME/.zshrc"
+    rm -f "$tmp_rc"
     echo "Removed job-finder completions from $HOME/.zshrc"
   fi
-  if [ "$(uname -s)" = "Darwin" ]; then
+  if [ -n "${JOB_FINDER_STATE_DIR:-}" ]; then
+    delete "$JOB_FINDER_STATE_DIR"
+  elif [ "$(uname -s)" = "Darwin" ]; then
     delete "$HOME/Library/Application Support/job-finder"
   else
     delete "${XDG_DATA_HOME:-$HOME/.local/share}/job-finder"
   fi
-  [ -n "${JOB_FINDER_STATE_DIR:-}" ] && delete "$JOB_FINDER_STATE_DIR"
   delete "$here/.venv"
   find "$here/src" -type d -name __pycache__ 2>/dev/null | while IFS= read -r cache; do delete "$cache"; done
 }

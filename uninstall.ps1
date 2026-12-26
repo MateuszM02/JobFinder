@@ -38,14 +38,24 @@ function Remove-Environment {
     Remove-Paths @(
         (Join-Path $localBin "job-finder.exe"),
         (Join-Path $localBin "jobFinder.exe"),
-        (Join-Path $localBin "jobFinder.cmd")
+        (Join-Path $localBin "jobFinder.cmd"),
+        (Join-Path $localBin "job-finder-web.exe")
     )
-    if ($PROFILE -and (Test-Path -LiteralPath $PROFILE)) {
-        $prof = Get-Content -LiteralPath $PROFILE -Raw -ErrorAction SilentlyContinue
-        if ($prof -match '# >>> job-finder completion >>>') {
+    $utf8NoBom = New-Object System.Text.UTF8Encoding $false
+    $docs = [Environment]::GetFolderPath("MyDocuments")
+    $candidateProfiles = @($PROFILE)
+    if ($docs) {
+        $candidateProfiles += (Join-Path $docs "PowerShell\Microsoft.PowerShell_profile.ps1")
+        $candidateProfiles += (Join-Path $docs "WindowsPowerShell\Microsoft.PowerShell_profile.ps1")
+    }
+    foreach ($profPath in @($candidateProfiles | Where-Object { $_ } | Select-Object -Unique)) {
+        if (-not (Test-Path -LiteralPath $profPath)) { continue }
+        $prof = Get-Content -LiteralPath $profPath -Raw -ErrorAction SilentlyContinue
+        if ($null -eq $prof) { continue }
+        if ($prof -match '# >>> job-finder completion >>>' -and $prof -match '# <<< job-finder completion <<<') {
             $cleaned = [regex]::Replace($prof, "(?ms)\r?\n?# >>> job-finder completion >>>.*?# <<< job-finder completion <<<\r?\n?", "`n")
-            Set-Content -LiteralPath $PROFILE -Value $cleaned -Encoding UTF8
-            Write-Host "Removed job-finder completions from $PROFILE"
+            [System.IO.File]::WriteAllText($profPath, $cleaned, $utf8NoBom)
+            Write-Host "Removed job-finder completions from $profPath"
         }
     }
     $stateDir = if ($env:JOB_FINDER_STATE_DIR) { $env:JOB_FINDER_STATE_DIR } else { Join-Path $env:LOCALAPPDATA "job-finder" }

@@ -181,3 +181,100 @@ def test_w2_cost_optimizer_whitespace_and_allowlist():
     assert "internal_secret" not in compact[0]
     assert compact[0]["id"] == 1 and compact[0]["opis"] == "Hi"
     assert mapping["1"]["link"] == "https://x.pl/1"
+
+
+def test_w3_shell_scripts_and_completions_syntax_and_nounset():
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parent.parent
+    for script in ("install.sh", "uninstall.sh"):
+        res = subprocess.run(["sh", "-n", str(repo / script)], capture_output=True, text=True, check=False)
+        assert res.returncode == 0, f"sh -n {script}: {res.stderr}"
+
+    bash_comp = repo / "completions" / "job-finder.bash"
+    if shutil.which("bash"):
+        assert subprocess.run(["bash", "-n", str(bash_comp)], capture_output=True, check=False).returncode == 0
+        # Invoke under set -u with sparse COMP_WORDS (simulates Tab on empty/first arg).
+        res = subprocess.run(
+            ["bash", "-c", f'set -u; source "{bash_comp}"; COMP_WORDS=(job-finder ""); COMP_CWORD=1; _job_finder_completions; echo "${{COMPREPLY[*]}}"'],
+            capture_output=True, text=True, check=False,
+        )
+        assert res.returncode == 0 and "config" in res.stdout and "doctor" in res.stdout
+
+    zsh_comp = repo / "completions" / "_job-finder"
+    if shutil.which("zsh"):
+        assert subprocess.run(["zsh", "-n", str(zsh_comp)], capture_output=True, check=False).returncode == 0
+        res = subprocess.run(
+            ["zsh", "-fc", f'setopt nounset; _describe() {{ print -r -- "$@"; }}; words=(job-finder ""); CURRENT=2; source "{zsh_comp}"'],
+            capture_output=True, text=True, check=False,
+        )
+        assert res.returncode == 0 and "commands" in res.stdout
+
+
+def test_w3_uninstall_sh_preserves_symlink_zshrc_and_state_dir_isolation(tmp_path):
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parent.parent
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    real_rc = tmp_path / "real_zshrc"
+    real_rc.write_text(
+        "# keep top\n# >>> job-finder completion >>>\nfpath=(x $fpath)\n# <<< job-finder completion <<<\n# keep bottom\n",
+        encoding="utf-8",
+    )
+    zshrc = fake_home / ".zshrc"
+    zshrc.symlink_to(real_rc)
+
+    custom_state = tmp_path / "custom-state"
+    custom_state.mkdir()
+    default_state = fake_home / "Library" / "Application Support" / "job-finder"
+    default_state.mkdir(parents=True)
+    linux_state = fake_home / ".local" / "share" / "job-finder"
+    linux_state.mkdir(parents=True)
+
+    sandbox_repo = tmp_path / "repo"
+    (sandbox_repo / "src").mkdir(parents=True)
+    shutil.copy2(repo / "uninstall.sh", sandbox_repo / "uninstall.sh")
+
+    env = {
+        "PATH": "/usr/bin:/bin",
+        "HOME": str(fake_home),
+        "JOB_FINDER_STATE_DIR": str(custom_state),
+        "XDG_DATA_HOME": str(fake_home / ".local" / "share"),
+    }
+    res = subprocess.run(
+        ["sh", str(sandbox_repo / "uninstall.sh")],
+        env=env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    assert res.returncode == 0
+    assert zshrc.is_symlink()
+    rc_text = real_rc.read_text(encoding="utf-8")
+    assert "# keep top" in rc_text and "# keep bottom" in rc_text and "job-finder completion" not in rc_text
+    assert not custom_state.exists()
+    assert default_state.exists() and linux_state.exists()
+
+
+def test_w3_powershell_scripts_static_safety():
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parent.parent
+    install_ps1 = (repo / "install.ps1").read_text(encoding="utf-8")
+    uninstall_ps1 = (repo / "uninstall.ps1").read_text(encoding="utf-8")
+    completer_ps1 = (repo / "completions" / "job-finder-completer.ps1").read_text(encoding="utf-8")
+
+    assert "Set-Content" not in install_ps1 or "-Encoding UTF8" not in install_ps1
+    assert "Set-Content" not in uninstall_ps1 or "-Encoding UTF8" not in uninstall_ps1
+    assert "UTF8Encoding $false" in install_ps1 and "UTF8Encoding $false" in uninstall_ps1
+    assert "$null -eq $existingProf" in install_ps1
+    assert "Replace(\"'\", \"''\")" in install_ps1
+    assert "job-finder-web.exe" in uninstall_ps1
+    assert "$isNewArg" in completer_ps1 and "$tokens[$tokens.Count - 1]" in completer_ps1
