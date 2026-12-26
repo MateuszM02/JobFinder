@@ -2,9 +2,8 @@
 import json
 import tomllib
 
-import pytest
-
 import cli
+import pytest
 import web_ui
 
 
@@ -200,3 +199,16 @@ def test_profiles_can_be_created_opened_shown_and_saved_separately(isolated_data
     assert tomllib.loads((yd / "user_profile_cpp.toml").read_text(encoding="utf-8"))["stanowisko"] == "C++ Developer"
     assert tomllib.loads((yd / "user_profile.toml").read_text(encoding="utf-8"))["stanowisko"] == "Junior Python Developer"
     assert _call("PUT", "/api/config", dict(payload, profile_name="missing"))[0] == 400
+
+
+def test_web_ui_search_artifact_rows_wrap_for_small_monitors(isolated_data_root):
+    status, _, html = _call("GET", "/")
+    assert status == 200
+    assert 'class="artifact-stack"' in html
+    assert 'id="search-report-row"' in html
+    assert 'id="search-list-row"' in html
+    assert 'id="btn-view-list"' in html and 'id="btn-download-list"' in html
+    assert 'id="btn-download-selected-report"' in html
+    assert "overflow-wrap: anywhere" in html
+    assert "flex-wrap: wrap" in html
+    assert "prefers-color-scheme: dark" in html
