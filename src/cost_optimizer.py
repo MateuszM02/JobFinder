@@ -111,11 +111,15 @@ def compact_json(obj) -> str:
     return json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
 
 
+_ANALYSIS_FIELDS = ("stanowisko", "poziom", "firma", "technologie", "wynagrodzenie", "lokalizacja", "tryb_pracy", "opis")
+
+
 def clean_description(text: str, max_chars: int = MAX_DESCRIPTION_CHARS) -> str:
-    """Collapse whitespace, strip trailing RODO/GDPR boilerplate, and cap footer bloat."""
+    """Collapse whitespace, whitespace-only lines, strip trailing RODO/GDPR boilerplate, and cap footer bloat."""
     if not isinstance(text, str) or not text:
         return ""
     cleaned = re.sub(r"[ \t]+", " ", text)
+    cleaned = re.sub(r"[ \t]*\n[ \t]*", "\n", cleaned)
     cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
     if len(cleaned) >= 400:
         half = len(cleaned) // 2
@@ -138,15 +142,14 @@ def prepare_offers_for_analysis(offers: list[dict]) -> list[dict]:
 
 
 def prepare_analysis_payload(offers: list[dict]) -> tuple[list[dict], dict[str, dict]]:
-    """Build slim integer-ID offers for the strong model plus lookup map for deterministic hydration."""
+    """Build slim integer-ID offers (allowlisted fields only) for the strong model plus lookup map for hydration."""
     compact_offers: list[dict] = []
     id_to_offer: dict[str, dict] = {}
     for idx, offer in enumerate(offers, 1):
         id_to_offer[str(idx)] = offer
         slim: dict = {"id": idx}
-        for key, value in offer.items():
-            if key in ("id", "link"):
-                continue
+        for key in _ANALYSIS_FIELDS:
+            value = offer.get(key)
             if value is None or value == "" or value == []:
                 continue
             if key == "opis" and isinstance(value, str):
@@ -162,7 +165,7 @@ def prepare_analysis_payload(offers: list[dict]) -> tuple[list[dict], dict[str, 
 def estimate_tokens(text: str) -> int:
     if not text:
         return 0
-    return max(1, int(round(len(text) / CHARS_PER_TOKEN_ESTIMATE)))
+    return max(1, round(len(text) / CHARS_PER_TOKEN_ESTIMATE))
 
 
 def estimate_pipeline_savings(offers: list[dict], profile: dict, *, report=None) -> dict:

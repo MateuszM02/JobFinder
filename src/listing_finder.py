@@ -17,27 +17,36 @@ websites.toml only needs its address ("bulldogjob.pl").
 """
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import tempfile
-from urllib.parse import urlsplit
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import configuration
-from llm import describe_usage, extract_json, run_llm
-from criteria_engine import profile_work_modes
 from configuration import (
-    LINK_PAGES_PER_ROUND, LINK_ROUNDS, LINKS_TIMEOUT, LISTINGS_PER_WEBSITE, PRESELECTION_MODEL, SCHEMA_CACHE_FILE,
-    SCRAPER_COMMAND, host,
+    LINK_PAGES_PER_ROUND,
+    LINK_ROUNDS,
+    LINKS_TIMEOUT,
+    LISTINGS_PER_WEBSITE,
+    PRESELECTION_MODEL,
+    SCHEMA_CACHE_FILE,
+    SCRAPER_COMMAND,
+    host,
 )
+from criteria_engine import profile_work_modes
+from llm import describe_usage, extract_json, run_llm
 from schema_cache import CACHE_LOCK, load_cache, save_cache
 from timing import Stopwatch
 
 # The profile values the AI picks listings by; a profile's kept pages are looked for again when PLACE_FIELDS change.
 SEARCH_FIELDS = ("stanowisko", "technologie", "lokalizacja", "tryb_pracy")
 PLACE_FIELDS = ("lokalizacja", "tryb_pracy")
-MAX_LINKS = 600 # links shown to the AI at once
+MAX_LINKS = 250  # links shown to the AI at once
+MAX_LINK_TEXT_CHARS = 80
+_TRACKING_PARAMS = frozenset({"fbclid", "gclid", "msclkid", "mc_cid", "mc_eid", "ref"})
 KEPT_SEARCHES = 10 # searches (profiles) whose listing pages a website keeps
 LISTINGS_VERSION = 3 # raise when INSTRUCTIONS pick pages differently: kept pages of another version are picked again
 MIN_OFFER_LINKS = 3 # new links of the website a built address's page must have to count as a listing
@@ -121,7 +130,7 @@ def read_links(url):
         output = Path(tmp) / "links.json"
         try:
             result = subprocess.run([command, "links", url, "-o", str(output)], capture_output=True, text=True,
-                                    encoding="utf-8", errors="replace", env=env, timeout=LINKS_TIMEOUT)
+                                    encoding="utf-8", errors="replace", env=env, timeout=LINKS_TIMEOUT, check=False)
         except subprocess.TimeoutExpired:
             raise ListingError(f"{url}: its links could not be read in {LINKS_TIMEOUT} s")
         if result.returncode != 0 or not output.exists():
@@ -132,6 +141,33 @@ def read_links(url):
         page = json.loads(output.read_text(encoding="utf-8"))
     print(f"[INFO]   read {len(page['links'])} links of {url} ({page['tier']}) in {watch}")
     return page["links"]
+
+
+def _strip_tracking_params(url: str) -> str:
+    """Drop common analytics query parameters before sending URLs to the LLM."""
+    parts = urlsplit(url)
+    if not parts.query:
+        return url
+    kept = [
+        (k, v)
+        for k, v in parse_qsl(parts.query, keep_blank_values=True)
+        if not k.lower().startswith("utm_") and k.lower() not in _TRACKING_PARAMS
+    ]
+    if len(kept) == len(parse_qsl(parts.query, keep_blank_values=True)):
+        return url
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(kept), parts.fragment))
+
+
+def _format_links_for_prompt(candidates) -> str:
+    shown = candidates[:MAX_LINKS]
+    lines = []
+    for n, (url, text, read) in enumerate(shown, 1):
+        clean_url = _strip_tracking_params(url)
+        clean_text = (text or "").strip()
+        if len(clean_text) > MAX_LINK_TEXT_CHARS:
+            clean_text = clean_text[:MAX_LINK_TEXT_CHARS - 1].rstrip() + "…"
+        lines.append(f"{n}. {clean_url} | {clean_text or '(no text)'}{' | already read' if read else ' | not read'}")
+    return "\n".join(lines)
 
 
 def ask_ai(site, profile, candidates):
@@ -150,8 +186,7 @@ def ask_ai(site, profile, candidates):
             f"- location: {search['lokalizacja']}",
             f"- work mode: {', '.join(search['tryb_pracy'])}",
         ]),
-        links="\n".join(f"{n}. {url} | {text or '(no text)'}{' | already read' if read else ' | not read'}"
-                        for n, (url, text, read) in enumerate(candidates, 1)),
+        links=_format_links_for_prompt(candidates),
     )
     reply, usage = run_llm(PRESELECTION_MODEL, stdin_text)
     answer = extract_json(reply)
@@ -197,6 +232,24 @@ def lists_offers(url, site, known, read):
         return False
 
 
+def _read_pages_batch(pages, read):
+    if read is read_links and len(pages) > 1:
+        def _safe_read(page):
+            try:
+                return page, read(page), None
+            except ListingError as e:
+                return page, None, e
+        with ThreadPoolExecutor(max_workers=min(4, len(pages))) as pool:
+            return list(pool.map(_safe_read, pages))
+    results = []
+    for page in pages:
+        try:
+            results.append((page, read(page), None))
+        except ListingError as e:
+            results.append((page, None, e))
+    return results
+
+
 def find_listings(site, profile, read=read_links, ask=ask_ai, avoid=()):
     """The website's listing pages for this profile, best first: built addresses that list offers, then
     addresses found on its pages."""
@@ -205,11 +258,9 @@ def find_listings(site, profile, read=read_links, ask=ask_ai, avoid=()):
     to_read = [f"https://{site}"]
     best, best_built = [], []
     for round_number in range(1, LINK_ROUNDS + 1):
-        for page in to_read:
-            try:
-                found = read(page)
-            except ListingError as e:
-                print(f"[WARNING]   {e}")
+        for page, found, err in _read_pages_batch(to_read, read):
+            if err is not None:
+                print(f"[WARNING]   {err}")
                 continue
             read_pages.append(page)
             for link_url, text in own_links(found, site):
@@ -234,8 +285,13 @@ def find_listings(site, profile, read=read_links, ask=ask_ai, avoid=()):
             break
         to_read = explore
     known = set(links) | set(read_pages)
-    built = [url for url in dict.fromkeys(url.split("#")[0].rstrip("/") for url in best_built)
-             if url not in avoid and lists_offers(url, site, known, read)]
+    built_candidates = [url for url in dict.fromkeys(url.split("#")[0].rstrip("/") for url in best_built) if url not in avoid]
+    if read is read_links and len(built_candidates) > 1:
+        with ThreadPoolExecutor(max_workers=min(4, len(built_candidates))) as pool:
+            flags = list(pool.map(lambda u: lists_offers(u, site, known, read), built_candidates))
+        built = [u for u, ok in zip(built_candidates, flags, strict=False) if ok]
+    else:
+        built = [u for u in built_candidates if lists_offers(u, site, known, read)]
     if best_built:
         print(f"[INFO]   {len(built)} of {len(best_built)} built address(es) list offers: {', '.join(built) or 'none'}")
     return list(dict.fromkeys(built + best))[:LISTINGS_PER_WEBSITE]
@@ -255,10 +311,11 @@ def _of_this_profile(entry, profile):
     return search_of(entry["for"]) == search_of(profile)
 
 
-def known_listings(site, profile):
+def known_listings(site, profile, *, cache=None):
     """The listing pages kept for this website and profile, or None (also when its place changed)."""
     place = {f: search_of(profile)[f] for f in PLACE_FIELDS}
-    return next((e["urls"] for e in _kept(load_cache().get(site, {})) if _of_this_profile(e, profile)
+    data = load_cache() if cache is None else cache
+    return next((e["urls"] for e in _kept(data.get(site, {})) if _of_this_profile(e, profile)
                  and {f: search_of(e["for"])[f] for f in PLACE_FIELDS} == place and e.get("version") == LISTINGS_VERSION), None)
 
 
@@ -284,12 +341,14 @@ def forget_listings(site, profile):
 
 def listings_for(site, profile, fresh=False, avoid=(), find=find_listings):
     """(listing pages, whether they came from schema_cache.json). Finds and keeps them when needed."""
-    if not fresh and (urls := known_listings(site, profile)):
-        print(f"[INFO] {site}: listing pages known from {SCHEMA_CACHE_FILE.name}: {', '.join(urls)}")
-        existing = _kept(load_cache().get(site, {}))
-        if not existing or existing[0].get("profile") != configuration.PROFILE_NAME or existing[0].get("urls") != urls:
-            save_listings(site, profile, urls)   # migrate legacy entries once under the profile's name
-        return urls, True
+    if not fresh:
+        cache = load_cache()
+        if urls := known_listings(site, profile, cache=cache):
+            print(f"[INFO] {site}: listing pages known from {SCHEMA_CACHE_FILE.name}: {', '.join(urls)}")
+            existing = _kept(cache.get(site, {}))
+            if not existing or existing[0].get("profile") != configuration.PROFILE_NAME or existing[0].get("urls") != urls:
+                save_listings(site, profile, urls)   # migrate legacy entries once under the profile's name
+            return urls, True
     print(f"[INFO] {site}: looking for its listing pages that fit your search (once; kept in {SCHEMA_CACHE_FILE.name})...")
     watch = Stopwatch()
     urls = find(site, profile, avoid=avoid)

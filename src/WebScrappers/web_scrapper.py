@@ -27,7 +27,6 @@ from schema_cache import (
     all_values,
     all_values_indexed,
     field_columns,
-    first_values,
     first_values_indexed,
     index_record,
 )
@@ -61,7 +60,7 @@ def web_address(url):
     return quote(url, safe=":/?#[]@!$&'()*+,;=%")
 
 
-def scrape(url, max_records, max_pages=None, timeout=SCRAPER_TIMEOUT, check_updates=True, quick=False):
+def scrape(url, max_records, max_pages=None, timeout=SCRAPER_TIMEOUT, check_updates=False, quick=False):
     """Run `intelligent-web-scraper scrape` and return its records (a list of dicts).
 
     quick: one offer page (expected in seconds): no line before it starts, time with 2 decimals.
@@ -153,9 +152,12 @@ def to_offers(records, fields):
     return [offer for offer in (to_offer(record, fields) for record in records) if offer]
 
 
-def description(record, columns):
+def description(record, columns, *, indexed=None):
     """The offer's description: the text of its description column, or of each of them with its name."""
-    parts = [(column, ", ".join(values)) for column in columns if (values := all_values(record, [column]))]
+    if indexed is None:
+        parts = [(column, ", ".join(values)) for column in columns if (values := all_values(record, [column]))]
+    else:
+        parts = [(column, ", ".join(values)) for column in columns if (values := all_values_indexed(indexed, [column]))]
     if len(parts) == 1:
         return parts[0][1]
     return "\n".join(f"{column}: {text}" for column, text in parts)
@@ -314,7 +316,7 @@ def record_about(records, offer):
 
 
 def fetch_description(offer, stop_event=None):
-    offer["opis"] = ""
+    offer.setdefault("opis", "")
     if stop_event is not None and stop_event.is_set():
         return offer
     try:
@@ -332,8 +334,11 @@ def fetch_description(offer, stop_event=None):
               + ("the page gave nothing" if not records else f"its {len(records)} record(s) are about other offers"))
         return offer
     fields = field_columns(offer["link"], "offer", [record], announce=False)
-    offer["opis"] = description(record, fields.get("opis", []))
-    offer["poziom"] = ", ".join(first_values(record, fields.get("poziom", []))) or offer.get("poziom", "")
+    indexed = index_record(record)
+    fetched_opis = description(record, fields.get("opis", []), indexed=indexed)
+    if fetched_opis:
+        offer["opis"] = fetched_opis
+    offer["poziom"] = ", ".join(first_values_indexed(indexed, fields.get("poziom", []))) or offer.get("poziom", "")
     if not offer["opis"]:
         print(f"[WARNING] No description for {offer['link']}: its page has no description column JobFinder knows")
     return offer

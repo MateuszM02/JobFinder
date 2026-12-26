@@ -20,15 +20,14 @@ the description). Columns of numbered lists ("jobLocation[0]...", "jobLocation[1
 "jobLocation[]...".
 """
 import copy
-from functools import lru_cache
 import json
-import os
 import re
-import tempfile
 import threading
+import time
+from functools import lru_cache
 
-from llm import describe_usage, extract_json, run_llm
 from configuration import PRESELECTION_MODEL, SCHEMA_CACHE_FILE, host
+from llm import describe_usage, extract_json, run_llm
 from timing import Stopwatch
 from utils import atomic_write_text
 
@@ -73,9 +72,19 @@ column whose values really are that field: a true / false column only when its n
 means (e.g. "remote" for the work mode), never ids, logos or dates, and links only for the link field.
 """
 
-CACHE_LOCK = threading.RLock() # offer pages are read in parallel: one question per website at a time
+CACHE_LOCK = threading.RLock()  # guards cache file & _CACHE_MEM only; never held across LLM calls
+_SITE_LOCKS: dict[tuple[str, str], threading.Lock] = {}
 _INDEX_RE = re.compile(r"\[\d+\]")
 _CACHE_MEM: dict[str, object] = {"key": None, "data": {}}
+
+
+def _site_lock(site: str, kind: str) -> threading.Lock:
+    with CACHE_LOCK:
+        lock = _SITE_LOCKS.get((site, kind))
+        if lock is None:
+            lock = threading.Lock()
+            _SITE_LOCKS[(site, kind)] = lock
+        return lock
 
 
 @lru_cache(maxsize=4096)
@@ -178,7 +187,17 @@ def load_cache():
             _CACHE_MEM["key"] = cache_key
             _CACHE_MEM["data"] = data
             return copy.deepcopy(data)
-        except (OSError, json.JSONDecodeError) as e:
+        except json.JSONDecodeError as e:
+            backup = SCHEMA_CACHE_FILE.with_name(f"{SCHEMA_CACHE_FILE.name}.corrupt.{int(time.time())}")
+            try:
+                SCHEMA_CACHE_FILE.replace(backup)
+                print(f"[WARNING] {SCHEMA_CACHE_FILE} can't be read ({e}); backed up to {backup.name}; the websites' columns will be learned again.")
+            except OSError:
+                print(f"[WARNING] {SCHEMA_CACHE_FILE} can't be read ({e}); the websites' columns will be learned again.")
+            _CACHE_MEM["key"] = None
+            _CACHE_MEM["data"] = {}
+            return {}
+        except OSError as e:
             print(f"[WARNING] {SCHEMA_CACHE_FILE} can't be read ({e}); the websites' columns will be learned again.")
             return {}
 
@@ -223,7 +242,7 @@ def _samples(records, column, limit=3):
     return _collect_samples(records, [column], limit=limit)[column]
 
 
-def ask_ai(kind, records):
+def ask_schema_ai(kind, records):
     """{field: [columns]} for these records' columns, as the AI matches them. Raises LLMError."""
     fields = PAGE_FIELDS[kind]
     columns = columns_of(records)
@@ -242,45 +261,65 @@ def ask_ai(kind, records):
     return mapping, describe_usage(usage)
 
 
-def field_columns(url, kind, records, ask=ask_ai, announce=True):
+ask_ai = ask_schema_ai
+
+
+def field_columns(url, kind, records, ask=ask_schema_ai, announce=True):
     """{field: [columns]} for this website's pages of this kind ("listing" or "offer"): from
-    schema_cache.json, asking the AI first when these records have columns it has not seen yet."""
+    schema_cache.json, asking the AI first when these records have columns it has not seen yet.
+
+    Uses a per-(site, kind) lock across the LLM call so other websites proceed concurrently,
+    then re-loads the cache under CACHE_LOCK before merging to avoid overwriting parallel writes.
+    """
     site = host(url)
-    with CACHE_LOCK:
-        cache = load_cache()
-        entry = cache.get(site, {}).get("columns", {}).get(kind) or {"columns": [], "fields": {}}
-        new = [c for c in columns_of(records) if c not in entry["columns"]]
-        required = REQUIRED_FIELD[kind]
-        needed = bool(new) and (
-            required is None or not entry["fields"]
-            or any(not all_values(r, entry["fields"].get(required, [])) for r in records)
-        )
-        # A website learned before a field existed (e.g. "link", "poziom") is asked about it once.
-        outdated = [f for f in PAGE_FIELDS[kind] if entry["fields"] and f not in entry["fields"]]
-        if not (needed or outdated):
-            if announce:
-                print(f"[INFO] {site}: columns known from {SCHEMA_CACHE_FILE.name}")
-            return entry["fields"]
+    with _site_lock(site, kind):
+        with CACHE_LOCK:
+            cache = load_cache()
+            entry = cache.get(site, {}).get("columns", {}).get(kind) or {"columns": [], "fields": {}}
+            new = [c for c in columns_of(records) if c not in entry["columns"]]
+            required = REQUIRED_FIELD[kind]
+            needed = bool(new) and (
+                required is None or not entry["fields"]
+                or any(not all_values(r, entry["fields"].get(required, [])) for r in records)
+            )
+            # A website learned before a field existed (e.g. "link", "poziom") is asked about it once.
+            outdated = [f for f in PAGE_FIELDS[kind] if entry["fields"] and f not in entry["fields"]]
+            if not (needed or outdated):
+                if announce:
+                    print(f"[INFO] {site}: columns known from {SCHEMA_CACHE_FILE.name}")
+                return entry["fields"]
+            ask_records = records
+            if new and entry["fields"] and not outdated:
+                new_set = set(new)
+                filtered = [
+                    {k: v for k, v in r.items() if k == "url" or column_name(k) in new_set}
+                    for r in records
+                ]
+                if any(len(r) > (1 if "url" in r else 0) for r in filtered):
+                    ask_records = filtered
 
         reason = (f"{len(new)} column(s) JobFinder has not seen on its {kind} pages ({', '.join(new[:5])}{', ...' if len(new) > 5 else ''})"
                   if new else f"no column known yet for {', '.join(outdated)}")
         print(f"[INFO] {site}: {reason}: the AI matches them with the offer's fields...")
         watch = Stopwatch()
-        ask_records = records
-        if new and entry["fields"] and not outdated:
-            new_set = set(new)
-            filtered = [
-                {k: v for k, v in r.items() if k == "url" or column_name(k) in new_set}
-                for r in records
-            ]
-            if any(len(r) > (1 if "url" in r else 0) for r in filtered):
-                ask_records = filtered
         mapping, usage = ask(kind, ask_records)
-        fields = {field: list(dict.fromkeys(entry["fields"].get(field, []) + mapping.get(field, []))) for field in PAGE_FIELDS[kind]}
-        cache.setdefault(site, {}).setdefault("columns", {})[kind] = {"columns": entry["columns"] + new, "fields": fields}
-        save_cache(cache)
-        found = ", ".join(f"{field} <- {' / '.join(columns)}" for field, columns in fields.items() if columns) or "none"
-        unmatched = [field for field, columns in fields.items() if not columns]
+
+        with CACHE_LOCK:
+            fresh_cache = load_cache()
+            latest = fresh_cache.get(site, {}).get("columns", {}).get(kind) or {"columns": [], "fields": {}}
+            merged_fields = {
+                field: list(dict.fromkeys(latest["fields"].get(field, []) + mapping.get(field, [])))
+                for field in PAGE_FIELDS[kind]
+            }
+            merged_cols = list(dict.fromkeys(latest["columns"] + new))
+            fresh_cache.setdefault(site, {}).setdefault("columns", {})[kind] = {
+                "columns": merged_cols,
+                "fields": merged_fields,
+            }
+            save_cache(fresh_cache)
+
+        found = ", ".join(f"{field} <- {' / '.join(columns)}" for field, columns in merged_fields.items() if columns) or "none"
+        unmatched = [field for field, columns in merged_fields.items() if not columns]
         print(f"[INFO] {site}: learned in {watch} ({usage}) and saved in {SCHEMA_CACHE_FILE.name}: {found}"
               + (f"; not on its pages: {', '.join(unmatched)}" if unmatched else ""))
-        return fields
+        return merged_fields

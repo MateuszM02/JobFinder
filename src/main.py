@@ -5,8 +5,8 @@ What goes wrong is printed as it happens: [WARNING] when the run can go on witho
 one batch, one offer page), an error that stops the run when the report could not be right without it."""
 from datetime import datetime
 
-from checkpoint import CheckpointAbort, RunCheckpoint, active_checkpoint, use_checkpoint
 import configuration as config
+from checkpoint import CheckpointAbort, RunCheckpoint, active_checkpoint, use_checkpoint
 from timing import Stopwatch
 
 STEPS = 6
@@ -22,13 +22,13 @@ def step(number, text):
 
 
 def full_pipeline():
-    from analyzer import analyze_offers  # noqa: PLC0415
-    from evaluated_cache import CACHE_TTL_DAYS, cache_db_path, record_evaluated_offers  # noqa: PLC0415
-    from llm import LLMError, describe_totals, ensure_ai_ready, reset_totals  # noqa: PLC0415
-    from file_management import load_user_profile, save_list, save_output  # noqa: PLC0415
-    from preselection import preselect_offers  # noqa: PLC0415
-    from report_checks import check_report  # noqa: PLC0415
-    from WebScrappers.web_scrapper import add_descriptions, fetch_jobs  # noqa: PLC0415
+    from analyzer import analyze_offers
+    from evaluated_cache import CACHE_TTL_DAYS, cache_db_path, record_evaluated_offers
+    from file_management import load_user_profile, save_list, save_output
+    from llm import LLMError, describe_totals, ensure_ai_ready, reset_totals
+    from preselection import preselect_offers
+    from report_checks import check_report
+    from WebScrappers.web_scrapper import add_descriptions, fetch_jobs
 
     global _RUN
     _RUN = Stopwatch()
@@ -87,7 +87,9 @@ def full_pipeline():
             # 4. Pełne opisy ofert
             step(4, "Reading the kept offers' full descriptions")
             checkpoint.set_described_offers(filtered_offers)
-            add_descriptions(filtered_offers)
+            described = add_descriptions(filtered_offers)
+            if isinstance(described, list) and all(isinstance(o, dict) for o in described):
+                filtered_offers = described
             checkpoint.set_described_offers(filtered_offers)
             if not any(offer["opis"] for offer in filtered_offers):
                 print("[WARNING] No offer page gave a description: the report is based on the listings only")
@@ -117,6 +119,6 @@ def full_pipeline():
 
 
 if __name__ == "__main__":
-    from cli import main  # noqa: PLC0415
+    from cli import main
 
     raise SystemExit(main())

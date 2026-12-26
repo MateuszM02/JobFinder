@@ -1,8 +1,14 @@
-from concurrent.futures import ThreadPoolExecutor, as_completed
 import math
 import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from checkpoint import active_checkpoint
+from configuration import (
+    LIST_MAX_COUNT,
+    PRESELECTION_BATCH,
+    PRESELECTION_MODEL,
+    PRESELECTION_WORKERS,
+)
 from cost_optimizer import (
     PRESELECTION_TABLE_HEADER,
     compact_json,
@@ -13,7 +19,6 @@ from cost_optimizer import (
 from criteria_engine import describe_criteria_for_llm, filter_offers
 from evaluated_cache import CACHE_TTL_DAYS, filter_cached_offers
 from llm import LLMError, describe_usage, extract_json, run_llm
-from configuration import PRESELECTION_BATCH, PRESELECTION_MODEL, PRESELECTION_WORKERS, LIST_MAX_COUNT
 from timing import Stopwatch
 
 INSTRUCTIONS = """\
@@ -56,18 +61,11 @@ def pick(offers, profile, label, *, keep_limit=None):
 
 
 def _split_batches(offers: list[dict], batch_size: int) -> list[list[dict]]:
-    """Split into up to `batch_size` chunks, balancing only tiny trailing remainders (< batch_size/2)."""
-    rem = len(offers) % batch_size
-    if rem and rem < batch_size // 2:
-        n_batches = math.ceil(len(offers) / batch_size)
-        q, r = divmod(len(offers), n_batches)
-        batches, pos = [], 0
-        for i in range(n_batches):
-            size = q + (1 if i < r else 0)
-            batches.append(offers[pos:pos + size])
-            pos += size
-        return batches
-    return [offers[i:i + batch_size] for i in range(0, len(offers), batch_size)]
+    """Round-robin interleave across ceil(N/batch_size) batches so top-scored offers are spread evenly."""
+    n_batches = math.ceil(len(offers) / batch_size)
+    if n_batches <= 1:
+        return [list(offers)]
+    return [offers[i::n_batches] for i in range(n_batches)]
 
 
 def preselect(offers, profile, round_number=1):

@@ -107,3 +107,77 @@ def test_w1_updater_windows_defers_installed_json_write(tmp_path, monkeypatch):
     monkeypatch.setattr(updater, "write_installed_version_info", lambda r: writes.append(r))
     assert updater._apply_installer_and_record(tmp_path) == 0
     assert writes == []
+
+
+def test_w2_schema_cache_concurrent_sites_do_not_clobber(tmp_path, monkeypatch):
+    import threading
+
+    import schema_cache
+
+    cache_file = tmp_path / "schema_cache.json"
+    monkeypatch.setattr(schema_cache, "SCHEMA_CACHE_FILE", cache_file)
+    schema_cache._CACHE_MEM["key"] = None
+    schema_cache._CACHE_MEM["data"] = {}
+    barrier = threading.Barrier(2, timeout=5)
+
+    def fake_ask(kind, records):
+        barrier.wait()  # proves both sites call ask() concurrently without global CACHE_LOCK deadlock
+        col = next(k for k in records[0] if k != "url")
+        return {"stanowisko": [col], "firma": [], "technologie": [], "wynagrodzenie": [], "lokalizacja": [], "tryb_pracy": [], "poziom": [], "link": []}, "10 tokens"
+
+    errs = []
+
+    def run_site(url, col):
+        try:
+            schema_cache.field_columns(url, "listing", [{"url": url, col: "Dev"}], ask=fake_ask)
+        except Exception as exc:  # noqa: BLE001 - capture thread error for assertion
+            errs.append(exc)
+
+    t1 = threading.Thread(target=run_site, args=("https://site-a.example/jobs", "title_a"))
+    t2 = threading.Thread(target=run_site, args=("https://site-b.example/jobs", "title_b"))
+    t1.start()
+    t2.start()
+    t1.join(timeout=5)
+    t2.join(timeout=5)
+    assert not errs
+    saved = json.loads(cache_file.read_text(encoding="utf-8"))
+    assert "site-a.example" in saved and "site-b.example" in saved
+
+
+def test_w2_listing_finder_cap_tracking_and_anchor_truncation():
+    import listing_finder
+
+    assert listing_finder.MAX_LINKS == 250
+    clean = listing_finder._strip_tracking_params(
+        "https://board.pl/jobs?role=ai&utm_source=x&fbclid=123&ref=abc"
+    )
+    assert clean == "https://board.pl/jobs?role=ai"
+    long_text = "A" * 120
+    formatted = listing_finder._format_links_for_prompt(
+        [("https://board.pl/j?utm_medium=email", long_text, False)]
+    )
+    assert "utm_medium" not in formatted
+    assert formatted.endswith("… | not read")
+
+
+def test_w2_preselection_round_robin_batches():
+    import preselection
+
+    items = [{"id": i} for i in range(10)]
+    batches = preselection._split_batches(items, 4)
+    assert [len(b) for b in batches] == [4, 3, 3]
+    # Top 3 items land in different batches instead of all crowding batch 0.
+    assert [b[0]["id"] for b in batches] == [0, 1, 2]
+
+
+def test_w2_cost_optimizer_whitespace_and_allowlist():
+    import cost_optimizer
+
+    cleaned = cost_optimizer.clean_description("A\n \n \n\nB\t \n \nC")
+    assert cleaned == "A\n\nB\n\nC"
+    compact, mapping = cost_optimizer.prepare_analysis_payload([
+        {"stanowisko": "Dev", "link": "https://x.pl/1", "internal_secret": "drop-me", "opis": "Hi"},
+    ])
+    assert "internal_secret" not in compact[0]
+    assert compact[0]["id"] == 1 and compact[0]["opis"] == "Hi"
+    assert mapping["1"]["link"] == "https://x.pl/1"
