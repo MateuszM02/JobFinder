@@ -6,12 +6,12 @@ overrides must be applied (apply_overrides, select_websites) before the pipeline
 cli.py does that.
 """
 import os
-from pathlib import Path
 import re
 import tomllib
+from pathlib import Path
 from urllib.parse import urlsplit
 
-from settings_spec import SETTINGS_SPEC, list_problems, problem_with
+from settings_spec import migrate_legacy_llm, validate_settings_dict
 
 # 0. ------------------- your data (YourData/) and results (FoundJobs/) --
 
@@ -40,36 +40,9 @@ def _load_toml(path):
         raise SystemExit(f"{path} has an error: {e}")
 
 
-def _get(settings, keys):
-    value = settings
-    for key in keys:
-        if not isinstance(value, dict) or key not in value:
-            return None
-        value = value[key]
-    return value
-
-
 def problems(settings):
     """Everything wrong with these settings: missing or invalid values, and limits that cannot work together."""
-    found = []
-    for setting in SETTINGS_SPEC:
-        value = _get(settings, setting.keys)
-        if value is None:
-            if not setting.optional:
-                found.append(f"{setting.name} is missing (see {YOUR_DATA_EXAMPLE_DIR.name}/settings.toml)")
-        elif problem := problem_with(setting, value):
-            found.append(problem)
-    if not found:
-        scrape, report, minimum = (settings["offers_to_scrape"], settings["offers_in_report"], settings["min_offers_for_report"])
-        if report > scrape:
-            found.append(f"offers_in_report ({report}) can't be more than offers_to_scrape ({scrape})")
-        if minimum > report:
-            found.append(f"min_offers_for_report ({minimum}) can't be more than offers_in_report ({report}): no report would ever be written")
-        found += list_problems(settings)
-    cache_dir = settings.get("offer_cache_dir")
-    if cache_dir is not None and (not isinstance(cache_dir, str) or "\x00" in cache_dir):
-        found.append(f"offer_cache_dir must be a folder path in quotes (got {cache_dir!r})")
-    return found
+    return validate_settings_dict(settings, missing_suffix=f" (see {YOUR_DATA_EXAMPLE_DIR.name}/settings.toml)")
 
 
 def host(url):
@@ -172,7 +145,7 @@ def _set_constants():
 def reload_config() -> None:
     """Reload settings.toml and websites.toml from disk into module constants without restarting."""
     global ALL_WEBSITES, WEBSITES
-    import config_store  # noqa: PLC0415
+    import config_store
 
     bundle = config_store.load_all_config()
     SETTINGS.clear()
@@ -182,9 +155,7 @@ def reload_config() -> None:
     WEBSITES = list(bundle["websites"])
 
 
-SETTINGS = _load_toml(SETTINGS_FILE)
-if "llm" not in SETTINGS and "claude" in SETTINGS: # settings.toml of versions before the choice of AI
-    SETTINGS["llm"] = SETTINGS.pop("claude")
+SETTINGS = migrate_legacy_llm(_load_toml(SETTINGS_FILE))
 if _found := problems(SETTINGS):
     raise SystemExit(f"{SETTINGS_FILE} needs fixing:\n" + "\n".join(f"  - {p}" for p in _found))
 _set_constants()

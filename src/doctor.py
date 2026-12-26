@@ -13,6 +13,7 @@ from pathlib import Path
 
 import config_store
 from criteria_engine import normalize_criteria
+from settings_spec import migrate_legacy_llm
 from updater import (
     PROJECT_DIR,
     check_version_mismatch,
@@ -54,8 +55,8 @@ def _check_toml(path: Path, label: str, validator):
             data = tomllib.load(f)
     except (OSError, tomllib.TOMLDecodeError) as exc:
         return False, None, f"invalid {label}: {exc}"
-    if label == "settings" and "llm" not in data and "claude" in data:
-        data["llm"] = data.pop("claude")
+    if label == "settings":
+        migrate_legacy_llm(data)
     errors = validator(data)
     if errors:
         return False, data, "; ".join(errors)

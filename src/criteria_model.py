@@ -2,6 +2,10 @@
 from __future__ import annotations
 
 from criteria_parsers import (
+    _GENERIC_ROLE_WORDS,
+    _PREF_KW_RE,
+    _ROLE_TOK_RE,
+    _TECH_CANONICAL,
     ALL_CRITERIA,
     CONTRACT_PATTERNS,
     DEFAULT_WEIGHTS,
@@ -10,10 +14,6 @@ from criteria_parsers import (
     SENIORITY_ORDER,
     TECH_ALIASES,
     VALID_MODES,
-    _GENERIC_ROLE_WORDS,
-    _PREF_KW_RE,
-    _ROLE_TOK_RE,
-    _TECH_CANONICAL,
     _city_stems,
     _get_dict,
     _has_list,
@@ -40,7 +40,7 @@ def normalize_criteria(profile: dict) -> dict:
         weight = entry.get("weight", DEFAULT_WEIGHTS[name])
         if isinstance(weight, bool) or not isinstance(weight, (int, float)) or weight < 0:
             weight = DEFAULT_WEIGHTS[name]
-        item = {"mode": mode, "weight": int(round(weight))}
+        item = {"mode": mode, "weight": round(weight)}
         if name == "technologie":
             match_mode = entry.get("match_mode", "any")
             if match_mode not in ("any", "all", "min"):
@@ -54,56 +54,69 @@ def normalize_criteria(profile: dict) -> dict:
     return normalized
 
 
+def _validate_criteria_table(raw) -> list[str]:
+    if not isinstance(raw, dict):
+        return ["criteria must be a TOML table (e.g. [criteria.wynagrodzenie])"]
+    errors: list[str] = []
+    for name, entry in raw.items():
+        if name not in ALL_CRITERIA:
+            errors.append(f"criteria.{name} is unknown (valid: {', '.join(ALL_CRITERIA)})")
+            continue
+        if not isinstance(entry, dict):
+            errors.append(f"criteria.{name} must be a table with mode/weight")
+            continue
+        if "mode" in entry and entry["mode"] not in VALID_MODES:
+            errors.append(f"criteria.{name}.mode must be 'preference' or 'mandatory' (got {entry['mode']!r})")
+        if "weight" in entry:
+            w = entry["weight"]
+            if isinstance(w, bool) or not isinstance(w, (int, float)) or not (0 <= w <= 100):
+                errors.append(f"criteria.{name}.weight must be a number from 0 to 100 (got {w!r})")
+        if name == "technologie":
+            errors.extend(_validate_tech_criteria(entry))
+    return errors
+
+
+def _validate_tech_criteria(entry: dict) -> list[str]:
+    errors: list[str] = []
+    if "match_mode" in entry and entry["match_mode"] not in ("any", "all", "min"):
+        errors.append(f"criteria.technologie.match_mode must be 'any', 'all', or 'min' (got {entry['match_mode']!r})")
+    if "min_match" in entry:
+        m = entry["min_match"]
+        if isinstance(m, bool) or not isinstance(m, int) or m < 1:
+            errors.append(f"criteria.technologie.min_match must be a whole number >= 1 (got {m!r})")
+    return errors
+
+
+def _validate_search_filters(filters) -> list[str]:
+    if not isinstance(filters, dict):
+        return ["search_filters must be a TOML table ([search_filters])"]
+    errors: list[str] = []
+    for list_field in ("seniority", "contract_types", "required_keywords", "excluded_keywords", "excluded_companies"):
+        if list_field in filters:
+            val = filters[list_field]
+            if not isinstance(val, list) or not all(isinstance(v, str) for v in val):
+                errors.append(f"search_filters.{list_field} must be a list of strings")
+    if "min_salary_pln" in filters:
+        ms = filters["min_salary_pln"]
+        if isinstance(ms, bool) or not isinstance(ms, (int, float)) or ms < 0:
+            errors.append(f"search_filters.min_salary_pln must be a number >= 0 (got {ms!r})")
+    return errors
+
+
 def validate_criteria_config(profile: dict) -> list[str]:
     """Return human-readable validation errors for optional [criteria] / [search_filters] sections."""
-    errors = []
-    raw = profile.get("criteria")
-    if raw is not None:
-        if not isinstance(raw, dict):
-            errors.append("criteria must be a TOML table (e.g. [criteria.wynagrodzenie])")
-        else:
-            for name, entry in raw.items():
-                if name not in ALL_CRITERIA:
-                    errors.append(f"criteria.{name} is unknown (valid: {', '.join(ALL_CRITERIA)})")
-                    continue
-                if not isinstance(entry, dict):
-                    errors.append(f"criteria.{name} must be a table with mode/weight")
-                    continue
-                if "mode" in entry and entry["mode"] not in VALID_MODES:
-                    errors.append(f"criteria.{name}.mode must be 'preference' or 'mandatory' (got {entry['mode']!r})")
-                if "weight" in entry:
-                    w = entry["weight"]
-                    if isinstance(w, bool) or not isinstance(w, (int, float)) or not (0 <= w <= 100):
-                        errors.append(f"criteria.{name}.weight must be a number from 0 to 100 (got {w!r})")
-                if name == "technologie":
-                    if "match_mode" in entry and entry["match_mode"] not in ("any", "all", "min"):
-                        errors.append(f"criteria.technologie.match_mode must be 'any', 'all', or 'min' (got {entry['match_mode']!r})")
-                    if "min_match" in entry:
-                        m = entry["min_match"]
-                        if isinstance(m, bool) or not isinstance(m, int) or m < 1:
-                            errors.append(f"criteria.technologie.min_match must be a whole number >= 1 (got {m!r})")
-
-    filters = profile.get("search_filters")
-    if filters is not None:
-        if not isinstance(filters, dict):
-            errors.append("search_filters must be a TOML table ([search_filters])")
-        else:
-            for list_field in ("seniority", "contract_types", "required_keywords", "excluded_keywords", "excluded_companies"):
-                if list_field in filters:
-                    val = filters[list_field]
-                    if not isinstance(val, list) or not all(isinstance(v, str) for v in val):
-                        errors.append(f"search_filters.{list_field} must be a list of strings")
-            if "min_salary_pln" in filters:
-                ms = filters["min_salary_pln"]
-                if isinstance(ms, bool) or not isinstance(ms, (int, float)) or ms < 0:
-                    errors.append(f"search_filters.min_salary_pln must be a number >= 0 (got {ms!r})")
+    errors: list[str] = []
+    if profile.get("criteria") is not None:
+        errors.extend(_validate_criteria_table(profile["criteria"]))
+    if profile.get("search_filters") is not None:
+        errors.extend(_validate_search_filters(profile["search_filters"]))
     return errors
 
 
 class _OfferView:
     """Lazy per-offer folded field cache so each offer field is normalized at most once across 11 evaluators."""
 
-    __slots__ = ("offer", "_title_f", "_company_f", "_techs", "_techs_f", "_tech_str", "_blob")
+    __slots__ = ("_blob", "_company_f", "_tech_str", "_techs", "_techs_f", "_title_f", "offer")
 
     def __init__(self, offer: dict):
         self.offer = offer
@@ -161,6 +174,10 @@ class _OfferView:
         return self._blob
 
 
+def _clean_str_list(items) -> list[str]:
+    return [x.strip() for x in (items or []) if isinstance(x, str) and x.strip()]
+
+
 class _CompiledProfile:
     """Pre-parsed and pre-compiled profile rules reused across every offer in filter_offers()."""
 
@@ -168,7 +185,12 @@ class _CompiledProfile:
         self.profile = profile
         self.criteria = criteria if criteria is not None else normalize_criteria(profile)
         filters = _get_dict(profile, "search_filters")
+        self._compile_role(profile)
+        self._compile_techs(profile)
+        self._compile_salary_and_place(profile, filters)
+        self._compile_filters(filters)
 
+    def _compile_role(self, profile: dict) -> None:
         self.wanted_role = (profile.get("stanowisko") or "").strip()
         wanted_role_f = fold_text(self.wanted_role)
         self.wanted_role_levels = extract_seniority(self.wanted_role)
@@ -182,7 +204,8 @@ class _CompiledProfile:
         ]
         self.specific_role_count = sum(1 for _, is_spec, _ in self.role_token_specs if is_spec)
 
-        self.wanted_techs = [t.strip() for t in (profile.get("technologie") or []) if isinstance(t, str) and t.strip()]
+    def _compile_techs(self, profile: dict) -> None:
+        self.wanted_techs = _clean_str_list(profile.get("technologie"))
         self.tech_specs = []
         for t in self.wanted_techs:
             w = fold_text(t)
@@ -192,42 +215,27 @@ class _CompiledProfile:
             cands = TECH_ALIASES[canon] if canon else (w,)
             self.tech_specs.append((t, tuple((c, _word_re(c)) for c in cands)))
 
+    def _compile_salary_and_place(self, profile: dict, filters: dict) -> None:
         explicit_min = filters.get("min_salary_pln")
         if isinstance(explicit_min, (int, float)) and not isinstance(explicit_min, bool) and explicit_min > 0:
             self.min_salary_pln: float | None = float(explicit_min)
         else:
             parsed = parse_salary_pln_range((profile.get("wynagrodzenie") or "").strip())
             self.min_salary_pln = parsed[0] if parsed else None
-
         self.wanted_loc = (profile.get("lokalizacja") or "").strip()
         self.wanted_city_stems = _city_stems(self.wanted_loc)
         self.allowed_modes = {"onsite" if m == "office" else m for m in profile_work_modes(profile.get("tryb_pracy"))}
-
         self.wanted_prefs = (profile.get("preferencje") or "").strip()
         self.pref_keywords = [
             w for w in _PREF_KW_RE.findall(fold_text(self.wanted_prefs))
             if len(w) >= 4 and w not in ("praca", "osob", "dla", "bez", "oraz", "jest")
         ]
 
-        self.wanted_seniority = [
-            s for s in (fold_text(x) for x in (filters.get("seniority") or []) if isinstance(x, str) and x.strip())
-            if s in SENIORITY_ORDER
-        ]
+    def _compile_filters(self, filters: dict) -> None:
+        self.wanted_seniority = [s for s in (fold_text(x) for x in _clean_str_list(filters.get("seniority"))) if s in SENIORITY_ORDER]
         self.wanted_seniority_set = set(self.wanted_seniority)
-        self.wanted_contracts = [
-            c for c in (fold_text(x) for x in (filters.get("contract_types") or []) if isinstance(x, str) and x.strip())
-            if c in CONTRACT_PATTERNS
-        ]
+        self.wanted_contracts = [c for c in (fold_text(x) for x in _clean_str_list(filters.get("contract_types"))) if c in CONTRACT_PATTERNS]
         self.wanted_contracts_set = set(self.wanted_contracts)
-        self.required_keywords = [
-            (k.strip(), fold_text(k.strip()))
-            for k in (filters.get("required_keywords") or []) if isinstance(k, str) and k.strip()
-        ]
-        self.excluded_keywords = [
-            (k.strip(), _word_re(fold_text(k.strip())))
-            for k in (filters.get("excluded_keywords") or []) if isinstance(k, str) and k.strip()
-        ]
-        self.excluded_companies = [
-            (c.strip(), fold_text(c.strip()))
-            for c in (filters.get("excluded_companies") or []) if isinstance(c, str) and c.strip()
-        ]
+        self.required_keywords = [(k, fold_text(k)) for k in _clean_str_list(filters.get("required_keywords"))]
+        self.excluded_keywords = [(k, _word_re(fold_text(k))) for k in _clean_str_list(filters.get("excluded_keywords"))]
+        self.excluded_companies = [(c, fold_text(c)) for c in _clean_str_list(filters.get("excluded_companies"))]

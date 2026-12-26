@@ -185,10 +185,12 @@ def build_parser():
 def _utf8_console():
     """Windows consoles default to a legacy code page that turns Polish letters into '?'."""
     for stream in (sys.stdout, sys.stderr):
-        try:
-            stream.reconfigure(encoding="utf-8", errors="replace")
-        except (AttributeError, ValueError):
-            pass
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            try:
+                reconfigure(encoding="utf-8", errors="replace")
+            except (AttributeError, OSError, ValueError):
+                pass
 
 
 def _in_step(job_finder):
@@ -196,105 +198,81 @@ def _in_step(job_finder):
     return f" in step {current['step']}/{job_finder.STEPS} ({current['text']})" if current["step"] else ""
 
 
-def main(argv=None):
-    _utf8_console()
-    raw_argv = list(sys.argv[1:] if argv is None else argv)
-    command = None
+def _extract_command(raw_argv: list[str]) -> tuple[str | None, list[str]]:
     if raw_argv and not raw_argv[0].startswith("-"):
         candidate = raw_argv[0].lower()
         if candidate in COMMANDS:
-            command = candidate
-            raw_argv = raw_argv[1:]
-            if command == "web":
-                raw_argv = ["--web", *raw_argv]
+            rest = raw_argv[1:]
+            return candidate, (["--web", *rest] if candidate == "web" else rest)
+    return None, raw_argv
 
-    parser = build_parser()
-    if command == "help":
-        # Allow `job-finder help` (or `job-finder help <topic>`) while still catching stray unknown flags.
-        help_args = [arg for arg in raw_argv if arg.startswith("-")]
-        parser.parse_args(help_args)
-        print(format_help_text(), end="")
-        return 0
 
-    if command == "config":
-        flag_args = [arg for arg in raw_argv if arg.startswith("-")]
-        pos_args = [arg for arg in raw_argv if not arg.startswith("-")]
-        flag_parsed = vars(parser.parse_args(flag_args))
-        if (
-            flag_parsed["cli"]
-            or flag_parsed["web"]
-            or flag_parsed["dry_run"]
-            or flag_parsed["force"]
-            or flag_parsed["host"] is not None
-            or flag_parsed["port"] is not None
-            or flag_parsed["no_browser"]
-            or flag_parsed["websites"]
-            or flag_parsed["profile"]
-            or any(flag_parsed[s.name] is not None for s in SETTINGS_SPEC)
-        ):
-            parser.error("config cannot be combined with --cli, --web, update, or search options")
-        if len(pos_args) > 3:
-            parser.error("config takes at most 3 arguments: [list|get|set|reset] [key] [value]")
-        from config_cli import run_config  # noqa: PLC0415
+def _handle_config_command(parser: argparse.ArgumentParser, raw_argv: list[str]) -> int:
+    flag_args = [arg for arg in raw_argv if arg.startswith("-")]
+    pos_args = [arg for arg in raw_argv if not arg.startswith("-")]
+    flag_parsed = vars(parser.parse_args(flag_args))
+    if _has_non_config_flags(flag_parsed):
+        parser.error("config cannot be combined with --cli, --web, update, or search options")
+    if len(pos_args) > 3:
+        parser.error("config takes at most 3 arguments: [list|get|set|reset] [key] [value]")
+    from config_cli import run_config
 
-        return run_config(
-            pos_args[0] if len(pos_args) >= 1 else None,
-            pos_args[1] if len(pos_args) >= 2 else None,
-            pos_args[2] if len(pos_args) >= 3 else None,
-        )
+    return run_config(
+        pos_args[0] if len(pos_args) >= 1 else None,
+        pos_args[1] if len(pos_args) >= 2 else None,
+        pos_args[2] if len(pos_args) >= 3 else None,
+    )
 
-    args = vars(parser.parse_args(raw_argv))
 
-    has_pipeline_opts = bool(args["websites"] or args["profile"]) or any(args[s.name] is not None for s in SETTINGS_SPEC)
-    has_web_opts = args["host"] is not None or args["port"] is not None or args["no_browser"]
-    has_update_opts = bool(args["dry_run"] or args["force"])
+def _has_non_config_flags(parsed: dict) -> bool:
+    keys = ("cli", "web", "dry_run", "force", "no_browser", "websites", "profile")
+    return (
+        any(parsed[k] for k in keys)
+        or parsed["host"] is not None
+        or parsed["port"] is not None
+        or any(parsed[s.name] is not None for s in SETTINGS_SPEC)
+    )
 
-    if command == "version":
-        if args["cli"] or args["web"] or has_web_opts or has_pipeline_opts or has_update_opts:
-            parser.error("version cannot be combined with other mode or search options")
-        from updater import show_version  # noqa: PLC0415
 
-        return show_version(PROJECT_DIR)
+def _mode_flags(args: dict) -> tuple[bool, bool, bool]:
+    has_pipeline = bool(args["websites"] or args["profile"]) or any(args[s.name] is not None for s in SETTINGS_SPEC)
+    has_web = args["host"] is not None or args["port"] is not None or args["no_browser"]
+    has_update = bool(args["dry_run"] or args["force"])
+    return has_pipeline, has_web, has_update
 
-    if command == "doctor":
-        if args["cli"] or args["web"] or has_web_opts or has_pipeline_opts or has_update_opts:
-            parser.error("doctor cannot be combined with other mode or search options")
-        from doctor import run_doctor  # noqa: PLC0415
 
+def _dispatch_subcommand(command: str, parser: argparse.ArgumentParser, args: dict) -> int:
+    has_pipeline, has_web, has_update = _mode_flags(args)
+    if command in ("version", "doctor"):
+        if args["cli"] or args["web"] or has_web or has_pipeline or has_update:
+            parser.error(f"{command} cannot be combined with other mode or search options")
+        if command == "version":
+            from updater import show_version
+            return show_version(PROJECT_DIR)
+        from doctor import run_doctor
         return run_doctor(PROJECT_DIR)
+    if args["cli"] or args["web"] or has_web or has_pipeline:
+        parser.error("update cannot be combined with --cli, --web, or search/web UI options")
+    from updater import run_update
+    return run_update(PROJECT_DIR, dry_run=args["dry_run"], force=args["force"])
 
-    if command == "update":
-        if args["cli"] or args["web"] or has_web_opts or has_pipeline_opts:
-            parser.error("update cannot be combined with --cli, --web, or search/web UI options")
-        from updater import run_update  # noqa: PLC0415
 
-        return run_update(PROJECT_DIR, dry_run=args["dry_run"], force=args["force"])
+def _validate_mode_flags(parser: argparse.ArgumentParser, args: dict) -> bool:
+    has_pipeline, has_web, has_update = _mode_flags(args)
+    conflicts = (
+        (has_update, "--dry-run and --force can only be used with 'job-finder update'"),
+        (args["cli"] and args["web"], "--cli and --web cannot be used together"),
+        (args["web"] and has_pipeline, "--web cannot be combined with CLI search options (use --cli instead)"),
+        (args["cli"] and has_web, "--host, --port and --no-browser are web UI options and cannot be used with --cli"),
+        (has_pipeline and has_web, "--host, --port and --no-browser cannot be combined with CLI search options"),
+    )
+    for bad, msg in conflicts:
+        if bad:
+            parser.error(msg)
+    return bool(args["cli"] or has_pipeline)
 
-    if has_update_opts:
-        parser.error("--dry-run and --force can only be used with 'job-finder update'")
-    if args["cli"] and args["web"]:
-        parser.error("--cli and --web cannot be used together")
-    if args["web"] and has_pipeline_opts:
-        parser.error("--web cannot be combined with CLI search options (use --cli instead)")
-    if args["cli"] and has_web_opts:
-        parser.error("--host, --port and --no-browser are web UI options and cannot be used with --cli")
-    if has_pipeline_opts and has_web_opts:
-        parser.error("--host, --port and --no-browser cannot be combined with CLI search options")
 
-    warn_if_version_mismatch(PROJECT_DIR)
-
-    run_cli_mode = args["cli"] or has_pipeline_opts
-    if not run_cli_mode:
-        import web_ui  # noqa: PLC0415
-
-        return web_ui.serve(
-            host=args["host"] or "127.0.0.1",
-            port=args["port"] or 8765,
-            open_browser=not args["no_browser"],
-        )
-
-    import configuration  # noqa: PLC0415 - only now: it reads settings.toml, which --help must not need
-
+def _apply_cli_overrides(parser: argparse.ArgumentParser, args: dict, configuration) -> None:
     overrides = {s.keys: args[s.name] for s in SETTINGS_SPEC if args[s.name] is not None}
     if found := configuration.apply_overrides(overrides):
         given = ", ".join(s.option for s in SETTINGS_SPEC if s.keys in overrides)
@@ -310,8 +288,13 @@ def main(argv=None):
             chosen.append("websites = " + ", ".join(configuration.WEBSITES))
         print("[INFO] For this run: " + ", ".join(chosen))
 
-    import main as job_finder  # noqa: PLC0415 - after the overrides, so every step sees them
-    from checkpoint import CheckpointAbort  # noqa: PLC0415
+
+def _run_cli_pipeline(parser: argparse.ArgumentParser, args: dict) -> int:
+    import configuration  # only now: it reads settings.toml, which --help must not need
+
+    _apply_cli_overrides(parser, args, configuration)
+    import main as job_finder  # after the overrides, so every step sees them
+    from checkpoint import CheckpointAbort
 
     job_finder.CURRENT.update(step=0, text="")
     try:
@@ -323,14 +306,42 @@ def main(argv=None):
         print(f"Saved search checkpoint ({e.checkpoint_path.name}): {e.checkpoint_path}")
         print(f"\n[STOPPED] Search ended{_in_step(job_finder)}: {e}", file=sys.stderr)
         return 1
-    except RuntimeError as e:             # the scraper or the AI failed: say what, not where
+    except RuntimeError as e:  # the scraper or the AI failed: say what, not where
         print(f"\njob-finder: error{_in_step(job_finder)}: {e}", file=sys.stderr)
         return 1
-    except Exception:                     # a bug in JobFinder: the traceback says where
+    except Exception:  # noqa: BLE001 - top-level crash reporter prints traceback
         print(f"\njob-finder: bug{_in_step(job_finder)}, please report it:", file=sys.stderr)
         traceback.print_exc()
         return 1
     return 0
+
+
+def main(argv=None):
+    _utf8_console()
+    command, raw_argv = _extract_command(list(sys.argv[1:] if argv is None else argv))
+    parser = build_parser()
+    if command == "help":
+        parser.parse_args([arg for arg in raw_argv if arg.startswith("-")])
+        print(format_help_text(), end="")
+        return 0
+    if command == "config":
+        return _handle_config_command(parser, raw_argv)
+
+    args = vars(parser.parse_args(raw_argv))
+    if command in ("version", "doctor", "update"):
+        return _dispatch_subcommand(command, parser, args)
+
+    run_cli_mode = _validate_mode_flags(parser, args)
+    warn_if_version_mismatch(PROJECT_DIR)
+    if not run_cli_mode:
+        import web_ui
+
+        return web_ui.serve(
+            host=args["host"] or "127.0.0.1",
+            port=args["port"] or 8765,
+            open_browser=not args["no_browser"],
+        )
+    return _run_cli_pipeline(parser, args)
 
 
 if __name__ == "__main__":

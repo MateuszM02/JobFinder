@@ -9,17 +9,12 @@ import tomllib
 
 import config_store
 from criteria_engine import ALL_CRITERIA, DEFAULT_WEIGHTS, normalize_criteria
+from settings_spec import SETTINGS_SPEC, migrate_legacy_llm
 
 _SETTINGS_KEYS = (
-    "offers_to_scrape",
-    "batch",
-    "offers_in_report",
-    "offers_in_list",
-    "min_offers_for_report",
-    "max_pages_per_board",
+    *(s.name for s in SETTINGS_SPEC if not s.name.startswith("llm.")),
     "offer_cache_dir",
-    "llm.preselection_model",
-    "llm.analysis_model",
+    *(s.name for s in SETTINGS_SPEC if s.name.startswith("llm.")),
 )
 _FILTER_LIST_KEYS = (
     "search_filters.seniority",
@@ -59,10 +54,8 @@ def _canonical_key(raw: str) -> str | None:
 def _example_defaults() -> dict:
     ex = config_store.project_dir() / "YourData.example"
     with open(ex / "settings.toml", "rb") as f:
-        settings = tomllib.load(f)
+        settings = migrate_legacy_llm(tomllib.load(f))
     settings.setdefault("offer_cache_dir", "")
-    if "llm" not in settings and "claude" in settings:
-        settings["llm"] = settings.pop("claude")
     with open(ex / "websites.toml", "rb") as f:
         websites_data = tomllib.load(f)
     websites, _ = config_store.validate_websites(websites_data.get("websites", []))

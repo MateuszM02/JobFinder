@@ -118,7 +118,8 @@
     border: 1px solid var(--border); border-radius: 8px;
     padding: 8px 10px; font: inherit; font-size: 0.92rem;
   }
-  input:focus, textarea:focus, select:focus { outline: none; border-color: var(--accent); }
+  button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  input:focus, textarea:focus, select:focus { border-color: var(--accent); }
   textarea { min-height: 76px; resize: vertical; }
   .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
   .weight-box { display: flex; align-items: center; gap: 8px; font-size: 0.82rem; color: var(--muted); }
@@ -196,7 +197,7 @@
 </header>
 
 <main>
-  <div class="banner" id="banner"></div>
+  <div class="banner" id="banner" role="status" aria-live="polite"></div>
 
   <div class="preset-bar">
     <strong style="font-size:0.88rem;">Profile:</strong>
@@ -216,16 +217,16 @@
   </div>
 
   <div class="tabs" role="tablist">
-    <button type="button" class="tab active" data-tab="criteria">1. Profile &amp; 2-Mode Criteria</button>
-    <button type="button" class="tab" data-tab="advanced">2. Advanced Search Filters</button>
-    <button type="button" class="tab" data-tab="settings">3. Settings &amp; Job Boards</button>
-    <button type="button" class="tab" data-tab="simulator">4. Live Filter &amp; Cost Simulator</button>
-    <button type="button" class="tab" data-tab="search">5. Search Online</button>
-    <button type="button" class="tab" data-tab="reports">6. Reports</button>
+    <button type="button" class="tab active" role="tab" aria-selected="true" data-tab="criteria">1. Profile &amp; 2-Mode Criteria</button>
+    <button type="button" class="tab" role="tab" aria-selected="false" data-tab="advanced">2. Advanced Search Filters</button>
+    <button type="button" class="tab" role="tab" aria-selected="false" data-tab="settings">3. Settings &amp; Job Boards</button>
+    <button type="button" class="tab" role="tab" aria-selected="false" data-tab="simulator">4. Live Filter &amp; Cost Simulator</button>
+    <button type="button" class="tab" role="tab" aria-selected="false" data-tab="search">5. Search Online</button>
+    <button type="button" class="tab" role="tab" aria-selected="false" data-tab="reports">6. Reports</button>
   </div>
 
   <!-- TAB 1: Profile & 2-Mode Criteria -->
-  <section class="panel active" id="tab-criteria">
+  <section class="panel active" role="tabpanel" id="tab-criteria">
     <div class="grid-2" id="core-criteria-grid"></div>
     <details class="card" style="margin-top:16px;">
       <summary class="card-title">File contents: <span id="profile-file-name"></span> (as saved on disk)</summary>
@@ -234,12 +235,12 @@
   </section>
 
   <!-- TAB 2: Advanced Search Filters -->
-  <section class="panel" id="tab-advanced">
+  <section class="panel" role="tabpanel" id="tab-advanced">
     <div class="grid-2" id="advanced-filters-grid"></div>
   </section>
 
   <!-- TAB 3: Settings & Websites -->
-  <section class="panel" id="tab-settings">
+  <section class="panel" role="tabpanel" id="tab-settings">
     <div class="grid-2">
       <div class="card">
         <div class="card-head">
@@ -310,7 +311,7 @@
   </section>
 
   <!-- TAB 4: Live Filter & Cost Simulator -->
-  <section class="panel" id="tab-simulator">
+  <section class="panel" role="tabpanel" id="tab-simulator">
     <div class="stats-grid" id="sim-stats"></div>
     <div class="card">
       <div class="card-head">
@@ -342,7 +343,7 @@
   </section>
 
   <!-- TAB 5: Reports -->
-  <section class="panel" id="tab-search">
+  <section class="panel" role="tabpanel" id="tab-search">
     <div class="card">
       <div class="card-head">
         <div>
@@ -374,7 +375,7 @@
     </div>
   </section>
 
-  <section class="panel" id="tab-reports">
+  <section class="panel" role="tabpanel" id="tab-reports">
     <div class="card">
       <div class="card-head">
         <div>
@@ -773,16 +774,39 @@ function showBatchRange() {
   document.getElementById("batch-range").textContent = batchRange();
 }
 
+async function apiJson(url, opts = {}) {
+  let res;
+  try {
+    res = await fetch(url, opts);
+  } catch (err) {
+    throw new Error("Network error: " + (err && err.message ? err.message : String(err)));
+  }
+  let data = null;
+  try {
+    data = await res.json();
+  } catch (_) {
+    data = {};
+  }
+  return { ok: res.ok, status: res.status, data };
+}
+
 function syncSettingsFromInputs() {
-  state.settings.offers_to_scrape = parseInt(document.getElementById("set-offers-to-scrape").value, 10);
-  const batch = parseInt(document.getElementById("set-batch").value, 10);
-  if (batch > 1) state.settings.batch = batch; else delete state.settings.batch;
+  const numVal = id => parseInt(document.getElementById(id).value, 10);
+  const scrape = numVal("set-offers-to-scrape");
+  if (Number.isFinite(scrape)) state.settings.offers_to_scrape = scrape;
+  const batch = numVal("set-batch");
+  if (Number.isFinite(batch) && batch > 1) state.settings.batch = batch; else delete state.settings.batch;
   showBatchRange();
-  state.settings.offers_in_report = parseInt(document.getElementById("set-offers-in-report").value, 10);
-  const listed = document.getElementById("set-offers-in-list").value.trim();
-  if (listed) state.settings.offers_in_list = parseInt(listed, 10); else delete state.settings.offers_in_list;
-  state.settings.min_offers_for_report = parseInt(document.getElementById("set-min-offers").value, 10);
-  state.settings.max_pages_per_board = parseInt(document.getElementById("set-max-pages").value, 10);
+  const report = numVal("set-offers-in-report");
+  if (Number.isFinite(report)) state.settings.offers_in_report = report;
+  const listedRaw = document.getElementById("set-offers-in-list").value.trim();
+  const listed = listedRaw ? parseInt(listedRaw, 10) : NaN;
+  if (!listedRaw) delete state.settings.offers_in_list;
+  else if (Number.isFinite(listed)) state.settings.offers_in_list = listed;
+  const minOffers = numVal("set-min-offers");
+  if (Number.isFinite(minOffers)) state.settings.min_offers_for_report = minOffers;
+  const maxPages = numVal("set-max-pages");
+  if (Number.isFinite(maxPages)) state.settings.max_pages_per_board = maxPages;
   state.settings.llm.preselection_model = document.getElementById("set-preselection-model").value.trim();
   state.settings.llm.analysis_model = document.getElementById("set-analysis-model").value.trim();
   const cacheDir = document.getElementById("set-offer-cache-dir").value.trim();
@@ -805,13 +829,23 @@ function renderProfile(data) {
 
 async function loadConfig() {
   clearBanner();
-  let res = await fetch("/api/config?profile=" + encodeURIComponent(state.profileName));
-  if (res.status === 404 && state.profileName) {   // e.g. its file was deleted: back to user_profile.toml
-    showBanner(`Profile "${state.profileName}" not found, showing the default one.`, "err");
-    state.profileName = "";
-    res = await fetch("/api/config");
+  let resp;
+  try {
+    resp = await apiJson("/api/config?profile=" + encodeURIComponent(state.profileName));
+    if (resp.status === 404 && state.profileName) {   // e.g. its file was deleted: back to user_profile.toml
+      showBanner(`Profile "${state.profileName}" not found, showing the default one.`, "err");
+      state.profileName = "";
+      resp = await apiJson("/api/config");
+    }
+  } catch (err) {
+    showBanner("Could not load config: " + err.message, "err");
+    return;
   }
-  const data = await res.json();
+  if (!resp.ok) {
+    showBanner("Could not load config: " + ((resp.data.errors || [resp.data.error]).join(" | ") || `HTTP ${resp.status}`), "err");
+    return;
+  }
+  const data = resp.data;
   state.settings = data.settings;
   state.offerCacheInfo = data.offer_cache_info || null;
   state.websites = data.websites;
@@ -833,18 +867,24 @@ async function loadConfig() {
 async function saveConfig() {
   clearBanner();
   syncSettingsFromInputs();
-  const res = await fetch("/api/config", {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      settings: state.settings,
-      websites: state.websites,
-      profile: state.profile,
-      profile_name: state.profileName,
-    }),
-  });
-  const data = await res.json();
-  if (!res.ok) {
+  let resp;
+  try {
+    resp = await apiJson("/api/config", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        settings: state.settings,
+        websites: state.websites,
+        profile: state.profile,
+        profile_name: state.profileName,
+      }),
+    });
+  } catch (err) {
+    showBanner("Save failed: " + err.message, "err");
+    return false;
+  }
+  const data = resp.data;
+  if (!resp.ok) {
     showBanner("Validation error: " + (data.errors || [data.error]).join(" | "), "err");
     return false;
   }
@@ -920,7 +960,11 @@ async function runSimulation() {
 }
 
 function activateTab(name) {
-  document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.dataset.tab === name));
+  document.querySelectorAll(".tab").forEach(t => {
+    const active = t.dataset.tab === name;
+    t.classList.toggle("active", active);
+    t.setAttribute("aria-selected", String(active));
+  });
   document.querySelectorAll(".panel").forEach(p => p.classList.toggle("active", p.id === "tab-" + name));
 }
 
@@ -1067,14 +1111,33 @@ function renderSearch(s, reset) {
   return running;
 }
 
+let searchPollFailures = 0;
+
 async function pollSearch(reset) {
   clearTimeout(searchTimer);
-  const s = await (await fetch("/api/search?since=" + (reset ? 0 : searchNext))).json();
+  let resp;
+  try {
+    resp = await apiJson("/api/search?since=" + (reset ? 0 : searchNext));
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    searchPollFailures = 0;
+  } catch (err) {
+    searchPollFailures += 1;
+    if (searchPollFailures <= 5) {
+      const delay = Math.min(8000, 1000 * Math.pow(2, searchPollFailures - 1));
+      searchTimer = setTimeout(() => pollSearch(false), delay);
+    } else {
+      showBanner("Lost connection to local JobFinder server while polling search: " + err.message, "err");
+    }
+    return;
+  }
+  const s = resp.data;
   if (renderSearch(s, reset)) {
     searchTimer = setTimeout(() => pollSearch(false), 1000);
   } else if (s.state === "done" && !reset) {   // just finished: the Reports tab lists the new report too
-    const data = await (await fetch("/api/config?profile=" + encodeURIComponent(state.profileName))).json();
-    if (data.reports) { state.reports = data.reports; renderReports(); }
+    try {
+      const cfgResp = await apiJson("/api/config?profile=" + encodeURIComponent(state.profileName));
+      if (cfgResp.ok && cfgResp.data.reports) { state.reports = cfgResp.data.reports; renderReports(); }
+    } catch (_) { /* ignore transient refresh error */ }
   }
 }
 

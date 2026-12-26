@@ -161,6 +161,7 @@ has a `job-finder` option that overrides it for one run, without changing the fi
 | `offers_in_list` | `--offers-in-list N` | `offers_in_report` | Best offers kept in all (at most 100). Those past `offers_in_report` are saved, ranked, in a second file `..._ranksA-B.txt` with their listing data (title, company, salary, technologies, location, work mode, link) and no summary. Optional |
 | `min_offers_for_report` | `--min-offers-for-report N` | `5` | Fewer kept offers than this: no report |
 | `max_pages_per_board` | `--max-pages-per-board N` | `20` | Pages per listing address (about 50 offers each) |
+| `offer_cache_dir` | *(no CLI flag; use `settings.toml`, `job-finder config`, Web UI, or `JOB_FINDER_OFFER_CACHE_DIR`)* | auto | Folder for the 60-day SQLite cache of strong-model evaluated offers (`<backup321 localRoot>/common/projects/JobFinder/YourData/` when available, else `YourData/`) |
 | `llm.preselection_model` | `--preselection-model M` | `"fast"` | Model that reads every offer and learns new websites' columns |
 | `llm.analysis_model` | `--analysis-model M` | `"strong"` | Model that writes the report |
 

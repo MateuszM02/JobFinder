@@ -22,7 +22,7 @@ from criteria_engine import (
     validate_criteria_config,
     work_mode_problem,
 )
-from settings_spec import SETTINGS_SPEC, list_problems, problem_with
+from settings_spec import migrate_legacy_llm, validate_settings_dict
 from utils import atomic_write_text
 
 BUILTIN_PRESETS = {
@@ -151,34 +151,7 @@ def _host(url: str) -> str:
 
 
 def validate_settings(settings: dict) -> list[str]:
-    if not isinstance(settings, dict):
-        return ["settings must be an object"]
-    found = []
-    for setting in SETTINGS_SPEC:
-        value = settings
-        for key in setting.keys:
-            if not isinstance(value, dict) or key not in value:
-                value = None
-                break
-            value = value[key]
-        if value is None:
-            if not setting.optional:
-                found.append(f"{setting.name} is missing")
-        elif problem := problem_with(setting, value):
-            found.append(problem)
-    if not found:
-        scrape = settings["offers_to_scrape"]
-        report = settings["offers_in_report"]
-        minimum = settings["min_offers_for_report"]
-        if report > scrape:
-            found.append(f"offers_in_report ({report}) can't be more than offers_to_scrape ({scrape})")
-        if minimum > report:
-            found.append(f"min_offers_for_report ({minimum}) can't be more than offers_in_report ({report})")
-        found += list_problems(settings)
-    cache_dir = settings.get("offer_cache_dir")
-    if cache_dir is not None and (not isinstance(cache_dir, str) or "\x00" in cache_dir):
-        found.append(f"offer_cache_dir must be a folder path string (got {cache_dir!r})")
-    return found
+    return validate_settings_dict(settings)
 
 
 def validate_websites(entries) -> tuple[list[str], list[str]]:
@@ -311,9 +284,7 @@ def load_all_config(profile_name: str = "") -> dict:
     if path is None or not path.is_file():
         raise FileNotFoundError(f"no profile called {profile_name!r} in {yd.name}/")
     with open(yd / "settings.toml", "rb") as f:
-        settings = tomllib.load(f)
-    if "llm" not in settings and "claude" in settings:
-        settings["llm"] = settings.pop("claude")
+        settings = migrate_legacy_llm(tomllib.load(f))
 
     with open(yd / "websites.toml", "rb") as f:
         websites_data = tomllib.load(f)

@@ -278,3 +278,29 @@ def test_w3_powershell_scripts_static_safety():
     assert "Replace(\"'\", \"''\")" in install_ps1
     assert "job-finder-web.exe" in uninstall_ps1
     assert "$isNewArg" in completer_ps1 and "$tokens[$tokens.Count - 1]" in completer_ps1
+
+
+def test_w4_settings_spec_migration_validation_and_keys_parity():
+    import config_cli
+    import settings_spec
+
+    legacy = {"claude": {"preselection_model": "fast", "analysis_model": "strong"}}
+    settings_spec.migrate_legacy_llm(legacy)
+    assert "claude" not in legacy and legacy["llm"]["preselection_model"] == "fast"
+    errs = settings_spec.validate_settings_dict({"offers_to_scrape": 50, "offers_in_report": 60, "min_offers_for_report": 5, "max_pages_per_board": 10, "llm": {"preselection_model": "fast", "analysis_model": "strong"}})
+    assert any("offers_in_report" in e for e in errs)
+    for setting in settings_spec.SETTINGS_SPEC:
+        assert setting.name in config_cli._SETTINGS_KEYS
+    assert "offer_cache_dir" in config_cli._SETTINGS_KEYS
+
+
+def test_w4_web_ui_aria_nan_guard_and_error_handling():
+    from pathlib import Path
+
+    html = (Path(__file__).resolve().parent.parent / "src" / "web" / "index.html").read_text(encoding="utf-8")
+    assert 'role="status" aria-live="polite"' in html
+    assert 'role="tab"' in html and 'aria-selected=' in html and 'role="tabpanel"' in html
+    assert "focus-visible" in html
+    assert "function apiJson(" in html
+    assert "Number.isFinite(" in html
+    assert "searchPollFailures" in html

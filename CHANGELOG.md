@@ -2,6 +2,13 @@
 
 All notable changes to **JobFinder** are documented here. `job-finder update` and the platform installers read this file to display what changed on upgrade.
 
+## 0.5.2
+- Hardened SQLite offer-cache sync (transient lock/I/O errors no longer quarantine healthy DBs, `-wal`/`-shm` sidecars are excluded from conflict cleanup, conflict files are unlinked only after commit, timestamps stay monotonic, and `seed_from_paths()` batches into one transaction)
+- Hardened atomic writes (`flush` + `fsync`), preset corruption guards, profile name validation, localhost security headers (`CSP`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, required `Host`), bounded search log buffer with `SIGKILL` escalation, `15-20k` salary-range parsing, and explicit `installer_runner` injection in `updater.py` (removing `JOB_FINDER_TEST_INSTALLER` ambient env execution)
+- Unlocked `schema_cache` across LLM calls with per-`(site, kind)` locks and fresh reload-merge, lowered `MAX_LINKS` to `250` with tracking-param stripping and anchor truncation, interleaved preselection batches round-robin, tightened description cleaning & analysis payload allowlist, and avoided `check_updates` network probes on listing scrapes
+- Hardened macOS/Linux/Windows installers, uninstallers (UTF-8 no-BOM across PS 5.1/PS 7 profiles, symlink-safe `.zshrc` marker removal, `JOB_FINDER_STATE_DIR` isolation, `job-finder-web` cleanup), and 3-shell completions (`nounset`/`set -u` guards, PowerShell `$prev` trailing-space fix)
+- Lowered cyclomatic complexity in `cli.py`, `criteria_model.py`, `updater.py`, and `report_checks.py`; consolidated settings validation/migration into `settings_spec.py`; added Web UI `apiJson` error handling, poll backoff, `NaN` guards, `:focus-visible`, and ARIA roles; added `[tool.pyright]` config
+
 ## 0.5.1
 - Changed the default `backup321` offer-cache path from `<common>/job-finder/` to `<backup321 localRoot>/common/projects/JobFinder/YourData/`
 - Switched the 60-day cache to cross-profile scope (`all`) with dual matching by normalized `(company, title)` or normalized `url`, so already-evaluated offers are skipped regardless of active profile

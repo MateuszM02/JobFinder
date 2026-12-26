@@ -42,13 +42,56 @@ def list_problems(settings):
     listed = settings.get("offers_in_list") or report   # None too: `job-finder config reset` leaves it so
     name = "offers_in_list" if settings.get("offers_in_list") else "offers_in_report"
     if listed < report:
-        return [f"offers_in_list ({listed}) can't be less than offers_in_report ({report}): the report has the first "
-                f"{report} of the list"]
+        return [f"offers_in_list ({listed}) can't be less than offers_in_report ({report}): the report has the first {report} of the list"]
     if listed > LIST_MAX:
         return [f"{name} ({listed}) can be at most {LIST_MAX}"]
     if listed > scrape:
         return [f"{name} ({listed}) can't be more than offers_to_scrape ({scrape})"]
     return []
+
+
+def migrate_legacy_llm(settings):
+    """Migrate legacy `[claude]` table in settings.toml into `[llm]` in-place."""
+    if isinstance(settings, dict) and "llm" not in settings and "claude" in settings:
+        settings["llm"] = settings.pop("claude")
+    return settings
+
+
+def _lookup_keys(settings, keys):
+    value = settings
+    for key in keys:
+        if not isinstance(value, dict) or key not in value:
+            return None
+        value = value[key]
+    return value
+
+
+def validate_settings_dict(settings, *, missing_suffix=""):
+    """Validate settings.toml values and cross-field constraints across CLI, Web UI, and doctor."""
+    if not isinstance(settings, dict):
+        return ["settings must be an object"]
+    found = []
+    for setting in SETTINGS_SPEC:
+        value = _lookup_keys(settings, setting.keys)
+        if value is None:
+            if not setting.optional:
+                found.append(f"{setting.name} is missing{missing_suffix}")
+        elif problem := problem_with(setting, value):
+            found.append(problem)
+    if not found:
+        scrape = settings["offers_to_scrape"]
+        report = settings["offers_in_report"]
+        minimum = settings["min_offers_for_report"]
+        if report > scrape:
+            found.append(f"offers_in_report ({report}) can't be more than offers_to_scrape ({scrape})")
+        if minimum > report:
+            suffix = ": no report would ever be written" if missing_suffix else ""
+            found.append(f"min_offers_for_report ({minimum}) can't be more than offers_in_report ({report}){suffix}")
+        found += list_problems(settings)
+    cache_dir = settings.get("offer_cache_dir")
+    if cache_dir is not None and (not isinstance(cache_dir, str) or "\x00" in cache_dir):
+        found.append(f"offer_cache_dir must be a folder path in quotes (got {cache_dir!r})")
+    return found
 
 
 def problem_with(setting, value):
